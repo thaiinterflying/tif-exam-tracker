@@ -1,0 +1,13 @@
+{
+  "name": "tif-exam-tracker-trial",
+  "version": "1.0.0",
+  "private": true,
+  "description": "TIF Exam Tracker static trial with optional Supabase cloud sync",
+  "scripts": {
+    "start": "node serve.js 4173",
+    "serve": "node serve.js 4173"
+  },
+  "dependencies": {
+    "@supabase/supabase-js": "^2.119.0"
+  }
+}

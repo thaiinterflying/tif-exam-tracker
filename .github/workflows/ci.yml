@@ -1,0 +1,75 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+defaults:
+  run:
+    working-directory: web
+
+jobs:
+  static-and-unit:
+    name: Lint, typecheck, unit tests and build
+    runs-on: ubuntu-latest
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/tif_exam_tracker
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/tif_exam_tracker
+      AUTH_SECRET: ci-only-secret-value-at-least-32-characters
+      AUTH_URL: http://localhost:3000
+      APP_BASE_URL: http://localhost:3000
+      SUPABASE_URL: https://example.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-service-role-key
+      SUPABASE_SLIP_BUCKET: result-slips
+      CRON_SECRET: ci-only-cron-secret-value
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm run test:unit
+      - run: npm run build
+
+  integration:
+    name: Integration tests
+    runs-on: ubuntu-latest
+    needs: static-and-unit
+    services:
+      postgres:
+        image: postgres:17
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: tif_exam_tracker_test
+        ports: ["5432:5432"]
+        options: >-
+          --health-cmd "pg_isready -U postgres"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/tif_exam_tracker_test
+      DIRECT_URL: postgresql://postgres:postgres@127.0.0.1:5432/tif_exam_tracker_test
+      TEST_DATABASE_URL: postgresql://postgres:postgres@127.0.0.1:5432/tif_exam_tracker_test
+      AUTH_SECRET: ci-only-secret-value-at-least-32-characters
+      AUTH_URL: http://localhost:3000
+      APP_BASE_URL: http://localhost:3000
+      SUPABASE_URL: https://example.supabase.co
+      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-service-role-key
+      SUPABASE_SLIP_BUCKET: result-slips
+      CRON_SECRET: ci-only-cron-secret-value
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+          cache-dependency-path: web/package-lock.json
+      - run: npm ci
+      - run: npx drizzle-kit migrate
+      - run: npm run test:integration

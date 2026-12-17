@@ -1,0 +1,88 @@
+import { expect, test, type Browser } from "@playwright/test";
+
+const PNG = Buffer.from(
+  "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg==",
+  "base64",
+);
+
+async function pageWithState(browser: Browser, state: string) {
+  const context = await browser.newContext({
+    storageState: state,
+    baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000",
+    locale: "en-GB",
+    timezoneId: "Asia/Bangkok",
+  });
+  return { context, page: await context.newPage() };
+}
+
+test.describe.serial("result capture and verification flow", () => {
+  let studentNumber = "";
+  const studentName = "End To End Student";
+
+  test("administrator creates the student", async ({ browser }) => {
+    const { context, page } = await pageWithState(browser, "e2e/.auth/admin.json");
+    studentNumber = `S-${Date.now().toString().slice(-8)}`;
+
+    await page.goto("/students/new");
+    await page.locator("form[data-hydrated='true']").waitFor();
+    await page.getByLabel("Student number").fill(studentNumber);
+    await page.getByLabel("Full name").fill(studentName);
+    await page.getByLabel("Email").fill(`${studentNumber.toLowerCase()}@example.com`);
+    await page.getByLabel("Course").selectOption("CPL Modular");
+    await page.getByLabel(/CPL\(A\)/).check();
+    await page.getByRole("button", { name: "Create student profile" }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/students/${studentNumber}`));
+    await context.close();
+  });
+
+  test("staff submits a result with a real slip upload", async ({ browser }) => {
+    const { context, page } = await pageWithState(browser, "e2e/.auth/staff.json");
+
+    await page.goto("/results/new");
+    await page.locator("form[data-hydrated='true']").waitFor();
+    await page.locator("#student").selectOption(studentNumber);
+    await expect(page.locator("#student")).toHaveValue(studentNumber);
+    await expect(page.locator("#category")).toBeEnabled();
+    await page.locator("#category").selectOption("CPL(A)");
+    await expect(page.locator("#subject")).toBeEnabled();
+    await page.locator("#subject").selectOption({ index: 1 });
+    await page.locator("#attemptNo").fill("1");
+    await page.locator("#score").fill("82.5");
+
+    await page.locator("#slip").setInputFiles({
+      name: "official-result-slip.png",
+      mimeType: "image/png",
+      buffer: PNG,
+    });
+
+    await expect(page.locator("#slip-status")).toContainText("uploaded", { timeout: 20_000 });
+    await page.getByRole("button", { name: "Save result" }).click();
+
+    await expect(page).toHaveURL(new RegExp(`/students/${studentNumber}\\?submitted=1`));
+    await expect(page.getByText("Result submitted for verification.")).toBeVisible();
+    await context.close();
+  });
+
+  test("administrator approves it and progress becomes verified", async ({ browser }) => {
+    const { context, page } = await pageWithState(browser, "e2e/.auth/admin.json");
+
+    await page.goto(`/records?q=${studentNumber}`);
+    await expect(page.getByRole("link", { name: "Open" }).first()).toBeVisible();
+    await page.getByRole("link", { name: "Open" }).first().click();
+
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("CPL(A)");
+    await page.getByLabel("The slip belongs to the recorded student").check();
+    await page.getByLabel("The subject and exam date match the slip").check();
+    await page.getByLabel("The recorded result matches the slip").check();
+    await page.getByRole("button", { name: "Approve result" }).click();
+
+    await expect(page.getByText("Decision recorded.")).toBeVisible();
+    await expect(page.getByText("Verified", { exact: true }).first()).toBeVisible();
+
+    await page.goto(`/students/${studentNumber}`);
+    await expect(page.getByText("1 / 13 · 8%")).toBeVisible();
+    await expect(page.getByText("Completed within window")).toHaveCount(0);
+    await context.close();
+  });
+});
