@@ -3505,7 +3505,7 @@ The slip must be finalised before submit is enabled; upload uses ACT-008.
 - Parent layout: `(app)`.
 
 **B. Page layout**
-1. Breadcrumb: Verification / <student number> / <category> <subject>.
+1. Breadcrumb: Dashboard / Verification / <student number> · Attempt <attempt number> (DC-017).
 2. Header: h1 "Review result", subline with student link, category, subject, exam date
    and attempt; status badge; back link.
 3. Two-column body: left 2/3 contains the slip viewer, submission metadata, revision
@@ -6048,11 +6048,10 @@ Rules:
 
 ### 6.16.13 API-012 — resubmitAttemptAction
 
-- Input: `attemptResubmitSchema`: `attemptId`, `expectedVersion`, `categoryCode`,
-  `subjectId`, `examDate`, `attemptNo`, `result`, `score?`, `studentNote?`, optional
-  replacement `{ uploadKey, originalFilename, mimeType, sizeBytes }`.
-- Authorization: `requireRole("staff","admin")` in Phase 1; a student may act only on
-  their own returned record when the flag is enabled.
+- Input: `resubmitAttemptSchema`: `attemptId`, `version`, `categoryCode`, `subjectId`,
+  `examDate`, `attemptNo`, `result`, `score?`, `correctionNote`, optional replacement
+  `{ uploadPath, uploadFilename, uploadMimeType, uploadSize }` from the signed upload flow.
+- Authorization: staff or administrator only. Student correction remains blocked.
 - Preconditions: status `returned`; a slip will exist after the change; uniqueness
   excluding the current attempt.
 - Processing: validate; inspect and move a replacement object if provided; in one
@@ -10367,6 +10366,19 @@ The document version increases with each accepted change.
 - Affected tasks: TASK-037, TASK-038
 - Approval status: Approved by the product owner on 2026-12-17
 
+### DC-017 — Complete staff corrections and label verification breadcrumbs
+
+- Date and time: 2026-12-18 09:33 (Asia/Bangkok)
+- Changed sections: SCR-008, FORM-006, API-012
+- Previous implementation: The returned form changed only date, result, score and note, and the breadcrumb displayed the attempt UUID.
+- New design: Complete the approved staff/admin form with exam category, subject, attempt number and optional replacement slip. Preserve the existing attempt, its revision and previous slip; show student number and attempt number in the breadcrumb without changing the URL.
+- Reason: Staff must be able to correct returned submissions with a wrong subject or attachment and identify the record from the breadcrumb.
+- Affected requirements: REQ-004, REQ-005, REQ-006, REQ-037
+- Affected screens: SCR-008
+- Affected APIs: API-012
+- Affected tasks: TASK-027, TASK-031
+- Approval status: Approved by the product owner on 2026-12-18. Student correction and deletion are out of scope.
+
 ### Change template
 
 ```md
@@ -10454,6 +10466,7 @@ Known limitations of this baseline:
 | OQ-16 | Are absent or void attempts recorded? | Result enum may need more values | Pass and Fail only | Before TASK-023 |
 | OQ-17 | Is bulk student import required for onboarding? | Manual entry workload | Deferred; not in Phase 1 | Before first intake |
 | OQ-18 | How are initial passwords distributed to account holders? | Operational security | Administrator shares out of band; forced change | Before TASK-037 |
+| OQ-19 | The requester confirmed permanent deletion of a submission and its attachments by an administrator. Does the exception to DD-08 and BR-031 apply only to awaiting-verification and returned submissions, or also to verified results that count toward progress and reports? | The eligible statuses determine which records and evidence administrators may permanently remove. | Keep BR-031 in force pending the scope decision. Preserve the append-only audit log. | Before specifying the administrator deletion action |
 
 ### 14.2 Assumptions
 

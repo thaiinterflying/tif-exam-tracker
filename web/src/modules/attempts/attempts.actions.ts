@@ -234,7 +234,18 @@ export async function resubmitAttemptAction(
         examDate: String(formData.get("examDate") ?? ""),
         result: String(formData.get("result") ?? ""),
         score: String(formData.get("score") ?? ""),
-        correctionNote: String(formData.get("correctionNote") ?? ""),
+        categoryCode: formData.get("categoryCode"),
+        subjectId: formData.get("subjectId"),
+        attemptNo: formData.get("attemptNo"),
+        correctionNote: formData.get("correctionNote"),
+        replacementSlip: formData.has("uploadPath")
+          ? {
+              uploadPath: formData.get("uploadPath"),
+              uploadFilename: formData.get("uploadFilename"),
+              uploadMimeType: formData.get("uploadMimeType"),
+              uploadSize: formData.get("uploadSize"),
+            }
+          : undefined,
       });
       if (!parsed.success) throw parsed.error;
       await resubmitAttempt(parsed.data, user, requestId);

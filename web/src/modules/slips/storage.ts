@@ -94,6 +94,7 @@ export async function promoteQuarantineObject(
   permanentPath: string,
   bytes: Uint8Array,
   mimeType: AllowedSlipMime,
+  options?: { keepQuarantine: boolean },
 ): Promise<void> {
   const { error } = await storage.upload(permanentPath, bytes, {
     contentType: mimeType,
@@ -104,7 +105,7 @@ export async function promoteQuarantineObject(
     throw new Error("The result slip could not be stored.", { cause: error });
   }
 
-  await deleteObjectQuietly(quarantinePath);
+  if (!options?.keepQuarantine) await deleteObjectQuietly(quarantinePath);
 }
 
 function startsWith(bytes: Uint8Array, signature: readonly number[], offset = 0): boolean {

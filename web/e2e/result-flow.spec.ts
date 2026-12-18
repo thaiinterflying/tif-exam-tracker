@@ -30,6 +30,7 @@ test.describe.serial("result capture and verification flow", () => {
     await page.getByLabel("Email").fill(`${studentNumber.toLowerCase()}@example.com`);
     await page.getByLabel("Course").selectOption("CPL Modular");
     await page.getByLabel(/CPL\(A\)/).check();
+    await page.getByLabel(/PPL\(A\)/).check();
     await page.getByRole("button", { name: "Create student profile" }).click();
 
     await expect(page).toHaveURL(new RegExp(`/students/${studentNumber}`));
@@ -64,6 +65,46 @@ test.describe.serial("result capture and verification flow", () => {
     await context.close();
   });
 
+  test("staff corrects a returned result and replaces its slip without changing the URL", async ({
+    browser,
+  }) => {
+    const { context, page } = await pageWithState(browser, "e2e/.auth/staff.json");
+    await page.goto(`/records?q=${studentNumber}`);
+    await page.getByRole("link", { name: "Open", exact: true }).click();
+    const breadcrumb = page.getByRole("navigation", { name: "Breadcrumb" });
+    await expect(breadcrumb).toContainText(`${studentNumber} · Attempt 1`);
+    const originalPath = new URL(page.url()).pathname;
+    await page
+      .getByLabel("Reason for return")
+      .fill("The exam type and subject do not match the slip.");
+    await page.getByRole("button", { name: "Return for correction" }).click();
+    await expect(page.getByRole("heading", { name: "Correct and resubmit" })).toBeVisible();
+
+    await page.getByLabel("Corrected exam type").selectOption("PPL(A)");
+    await page.getByLabel("Corrected subject").selectOption({ index: 2 });
+    await page.getByLabel("Corrected attempt number").fill("2");
+    await page
+      .getByLabel("Correction note")
+      .fill("Updated the exam identity and provided a replacement slip.");
+    await page.getByLabel("Replace Result Slip").setInputFiles({
+      name: "corrected-result-slip.png",
+      mimeType: "image/png",
+      buffer: PNG,
+    });
+    await expect(page.getByText("corrected-result-slip.png uploaded")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByRole("button", { name: "Resubmit for verification" }).click();
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("PPL(A)");
+    expect(new URL(page.url()).pathname).toBe(originalPath);
+    await expect(breadcrumb).toContainText(`${studentNumber} · Attempt 2`);
+    await expect(page.getByText("Awaiting verification", { exact: true }).first()).toBeVisible();
+    await expect(page.getByText("corrected-result-slip.png", { exact: true })).toBeVisible();
+    await expect(page.getByText(/Previous: CPL\(A\).*Attempt 1/)).toBeVisible();
+    await expect(page.getByRole("button", { name: /Open previous Result Slip/ })).toBeVisible();
+    await context.close();
+  });
+
   test("administrator approves it and progress becomes verified", async ({ browser }) => {
     const { context, page } = await pageWithState(browser, "e2e/.auth/admin.json");
 
@@ -71,7 +112,7 @@ test.describe.serial("result capture and verification flow", () => {
     await expect(page.getByRole("link", { name: "Open" }).first()).toBeVisible();
     await page.getByRole("link", { name: "Open" }).first().click();
 
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("CPL(A)");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("PPL(A)");
     await page.getByLabel("The slip belongs to the recorded student").check();
     await page.getByLabel("The subject and exam date match the slip").check();
     await page.getByLabel("The recorded result matches the slip").check();
@@ -81,7 +122,7 @@ test.describe.serial("result capture and verification flow", () => {
     await expect(page.getByText("Verified", { exact: true }).first()).toBeVisible();
 
     await page.goto(`/students/${studentNumber}`);
-    await expect(page.getByText("1 / 13 · 8%")).toBeVisible();
+    await expect(page.getByText("1 / 9 · 11%")).toBeVisible();
     await expect(page.getByText("Completed within window")).toHaveCount(0);
     await context.close();
   });

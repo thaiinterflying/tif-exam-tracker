@@ -1,15 +1,4 @@
-import {
-  and,
-  asc,
-  count,
-  desc,
-  eq,
-  gte,
-  ilike,
-  lt,
-  or,
-  type SQL,
-} from "drizzle-orm";
+import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, type SQL } from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
@@ -17,6 +6,7 @@ import {
   examAttempts,
   examCategories,
   resultSlips,
+  studentExamTypes,
   students,
   subjects,
   trainingCourses,
@@ -231,6 +221,8 @@ export async function listQueue(
 }
 
 export type VerificationDetail = AttemptListRow & {
+  studentId: string;
+  subjectId: string;
   studentEmail: string;
   aspeqUsername: string | null;
   studentStatus: "active" | "archived";
@@ -241,9 +233,7 @@ export type VerificationDetail = AttemptListRow & {
   slipUploadedAt: Date | null;
 };
 
-export async function getVerificationDetail(
-  attemptId: string,
-): Promise<VerificationDetail | null> {
+export async function getVerificationDetail(attemptId: string): Promise<VerificationDetail | null> {
   const rows = await db
     .select({
       ...attemptColumns,
@@ -282,6 +272,7 @@ export async function getAttemptForService(attemptId: string) {
       studentId: examAttempts.studentId,
       categoryCode: examAttempts.categoryCode,
       subjectId: examAttempts.subjectId,
+      subjectCode: subjects.code,
       examDate: examAttempts.examDate,
       attemptNo: examAttempts.attemptNo,
       result: examAttempts.result,
@@ -291,12 +282,61 @@ export async function getAttemptForService(attemptId: string) {
       reviewNote: examAttempts.reviewNote,
       documentVerified: examAttempts.documentVerified,
       documentChecks: examAttempts.documentChecks,
+      documentVerifiedBy: examAttempts.documentVerifiedBy,
+      documentVerifiedAt: examAttempts.documentVerifiedAt,
+      reviewedBy: examAttempts.reviewedBy,
+      reviewedAt: examAttempts.reviewedAt,
+      studentNote: examAttempts.studentNote,
     })
     .from(examAttempts)
+    .innerJoin(subjects, eq(subjects.id, examAttempts.subjectId))
     .where(eq(examAttempts.id, attemptId))
     .limit(1);
 
   return rows[0] ?? null;
+}
+
+export type CorrectionCategory = {
+  code: string;
+  name: string;
+  subjects: { id: string; code: string; name: string }[];
+};
+
+export async function listCorrectionCategories(
+  attempt: Pick<VerificationDetail, "studentId" | "categoryCode" | "subjectId">,
+): Promise<CorrectionCategory[]> {
+  const assigned = db
+    .select({ code: studentExamTypes.categoryCode })
+    .from(studentExamTypes)
+    .where(eq(studentExamTypes.studentId, attempt.studentId));
+  const rows = await db
+    .select({
+      code: examCategories.code,
+      name: examCategories.name,
+      subject: { id: subjects.id, code: subjects.code, name: subjects.name },
+    })
+    .from(examCategories)
+    .leftJoin(
+      subjects,
+      and(
+        eq(subjects.categoryCode, examCategories.code),
+        or(eq(subjects.isActive, true), eq(subjects.id, attempt.subjectId)),
+      ),
+    )
+    .where(
+      or(eq(examCategories.code, attempt.categoryCode), inArray(examCategories.code, assigned)),
+    )
+    .orderBy(asc(examCategories.sortOrder), asc(subjects.sortOrder), asc(subjects.code));
+  const categories = new Map<string, CorrectionCategory>();
+  for (const row of rows) {
+    let category = categories.get(row.code);
+    if (!category) {
+      category = { code: row.code, name: row.name, subjects: [] };
+      categories.set(row.code, category);
+    }
+    if (row.subject) category.subjects.push(row.subject);
+  }
+  return [...categories.values()];
 }
 
 export async function listAttemptRevisions(attemptId: string) {
@@ -310,6 +350,7 @@ export async function listAttemptRevisions(attemptId: string) {
       actorName: revisionActor.name,
       createdAt: attemptRevisions.createdAt,
       snapshot: attemptRevisions.snapshot,
+      previousSlipId: attemptRevisions.previousSlipId,
     })
     .from(attemptRevisions)
     .leftJoin(revisionActor, eq(revisionActor.id, attemptRevisions.actorUserId))

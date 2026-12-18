@@ -16,14 +16,8 @@ import {
   createOwnAttemptAction,
 } from "@/modules/attempts/attempts.actions";
 import type { StudentAttemptContext } from "@/modules/attempts/attempts.service";
-import { ALLOWED_SLIP_MIME_TYPES, MAX_SLIP_BYTES } from "@/modules/slips/constants";
-
-type UploadResult = {
-  path: string;
-  filename: string;
-  mimeType: string;
-  size: number;
-};
+import { ALLOWED_SLIP_MIME_TYPES } from "@/modules/slips/constants";
+import { uploadResultSlip, type UploadedSlip } from "@/modules/slips/upload-client";
 
 function formatBytes(bytes: number): string {
   if (bytes >= 1024 * 1024) return `${(bytes / (1024 * 1024)).toFixed(1)} MiB`;
@@ -58,7 +52,7 @@ export function ResultForm({
   const [attemptNo, setAttemptNo] = useState(
     initialSubject?.nextAttemptNo ? String(initialSubject.nextAttemptNo) : "",
   );
-  const [upload, setUpload] = useState<UploadResult | null>(null);
+  const [upload, setUpload] = useState<UploadedSlip | null>(null);
   const [uploadProgress, setUploadProgress] = useState<number | null>(null);
   const [uploadError, setUploadError] = useState<string | null>(null);
   const [isLoading, startLoading] = useTransition();
@@ -149,50 +143,9 @@ export function ResultForm({
     setUploadError(null);
     setUpload(null);
 
-    if (!(ALLOWED_SLIP_MIME_TYPES as readonly string[]).includes(file.type)) {
-      setUploadError("Choose a PDF, PNG, JPEG, WebP or GIF file.");
-      return;
-    }
-
-    if (file.size > MAX_SLIP_BYTES) {
-      setUploadError("The file must be 10 MiB or smaller.");
-      return;
-    }
-
     try {
       setUploadProgress(0);
-      const response = await fetch("/api/slips/upload-url", { method: "POST" });
-      if (!response.ok) throw new Error("The upload could not be started.");
-
-      const payload = (await response.json()) as {
-        path: string;
-        signedUrl: string;
-      };
-
-      await new Promise<void>((resolve, reject) => {
-        const xhr = new XMLHttpRequest();
-        xhr.open("PUT", payload.signedUrl);
-        xhr.setRequestHeader("content-type", file.type);
-        xhr.setRequestHeader("x-upsert", "false");
-        xhr.upload.onprogress = (event) => {
-          if (event.lengthComputable) {
-            setUploadProgress(Math.round((event.loaded / event.total) * 100));
-          }
-        };
-        xhr.onload = () => {
-          if (xhr.status >= 200 && xhr.status < 300) resolve();
-          else reject(new Error("The upload was rejected."));
-        };
-        xhr.onerror = () => reject(new Error("The upload was interrupted."));
-        xhr.send(file);
-      });
-
-      setUpload({
-        path: payload.path,
-        filename: file.name,
-        mimeType: file.type,
-        size: file.size,
-      });
+      setUpload(await uploadResultSlip(file, setUploadProgress));
       setUploadProgress(100);
     } catch (error) {
       setUploadProgress(null);
@@ -423,6 +376,7 @@ export function ResultForm({
             id="slip"
             type="file"
             accept={ALLOWED_SLIP_MIME_TYPES.join(",")}
+            disabled={uploadProgress !== null && upload === null}
             aria-describedby="slip-status"
             onChange={(event) => {
               const file = event.target.files?.[0];

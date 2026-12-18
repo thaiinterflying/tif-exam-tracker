@@ -8,9 +8,11 @@ import { getSlipUrlAction } from "@/modules/slips/slips.actions";
 
 export function SlipLinkButton({
   attemptId,
+  revisionId,
   label = "Open result slip",
 }: {
   attemptId: string;
+  revisionId?: string;
   label?: string;
 }) {
   const [error, setError] = useState<string | null>(null);
@@ -25,7 +27,7 @@ export function SlipLinkButton({
         onClick={() => {
           setError(null);
           startTransition(async () => {
-            const result = await getSlipUrlAction(attemptId);
+            const result = await getSlipUrlAction(attemptId, revisionId);
             if (result.ok) {
               window.open(result.data.url, "_blank", "noopener,noreferrer");
             } else {

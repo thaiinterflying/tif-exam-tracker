@@ -1,12 +1,7 @@
 import { and, count, eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import {
-  attemptRevisions,
-  auditLog,
-  examAttempts,
-  notifications,
-} from "@/db/schema";
+import { attemptRevisions, auditLog, examAttempts, notifications } from "@/db/schema";
 import { db } from "@/lib/db";
 import {
   approveAttempt,
@@ -86,10 +81,7 @@ describe("verification workflow integration", () => {
     expect(rows[0]?.documentVerified).toBe(true);
     expect(rows[0]?.reviewedBy).toBe(staff.id);
 
-    const audit = await db
-      .select()
-      .from(auditLog)
-      .where(eq(auditLog.action, "attempt.approved"));
+    const audit = await db.select().from(auditLog).where(eq(auditLog.action, "attempt.approved"));
     expect(audit).toHaveLength(1);
   });
 
@@ -190,9 +182,10 @@ describe("verification workflow integration", () => {
     expect(revisions[0]?.action).toBe("reopened");
   });
 
-  it("resubmits a returned record, clears review fields and writes a revision", async () => {
-    const student = await createStudentFixture(["CPL(A)"]);
+  it("corrects a returned attempt identity, keeps its slip and archives the previous values", async () => {
+    const student = await createStudentFixture(["CPL(A)", "MER"]);
     const subject = await subjectId("010");
+    const correctedSubject = await subjectId("MER-01");
     const staff = await createUserFixture("staff");
     const attempt = await createAttemptFixture({
       studentId: student.id,
@@ -209,6 +202,9 @@ describe("verification workflow integration", () => {
       {
         attemptId: attempt.id,
         version: 1,
+        categoryCode: "MER",
+        subjectId: correctedSubject,
+        attemptNo: 2,
         examDate: "2026-10-21",
         result: "pass",
         score: 88,
@@ -222,6 +218,11 @@ describe("verification workflow integration", () => {
     expect(rows[0]?.status).toBe("awaiting_verification");
     expect(rows[0]?.result).toBe("pass");
     expect(rows[0]?.score).toBe(88);
+    expect(rows[0]).toMatchObject({
+      categoryCode: "MER",
+      subjectId: correctedSubject,
+      attemptNo: 2,
+    });
     expect(rows[0]?.reviewedBy).toBeNull();
     expect(rows[0]?.reviewNote).toBeNull();
     expect(rows[0]?.version).toBe(2);
@@ -233,13 +234,64 @@ describe("verification workflow integration", () => {
       .where(eq(attemptRevisions.attemptId, attempt.id));
     expect(revisions).toHaveLength(1);
     expect(revisions[0]?.action).toBe("resubmitted");
-    expect(revisions[0]?.previousSlipId).not.toBeNull();
+    expect(revisions[0]?.previousSlipId).toBe(attempt.slipId);
+    expect(revisions[0]?.snapshot).toMatchObject({
+      categoryCode: "CPL(A)",
+      subjectId: subject,
+      attemptNo: 1,
+    });
 
     const audit = await db
       .select()
       .from(auditLog)
       .where(and(eq(auditLog.action, "attempt.resubmitted"), eq(auditLog.entityId, attempt.id)));
     expect(audit).toHaveLength(1);
+  });
+
+  it("rejects a duplicate correction and refuses to resubmit without a slip", async () => {
+    const staff = await createUserFixture("staff");
+    const student = await createStudentFixture(["CPL(A)"]);
+    const original = await subjectId("010");
+    const taken = await subjectId("050");
+    const attempt = await createAttemptFixture({
+      studentId: student.id,
+      subjectId: original,
+      status: "returned",
+    });
+    await createAttemptFixture({ studentId: student.id, subjectId: taken });
+    const correction = {
+      attemptId: attempt.id,
+      version: 1,
+      categoryCode: "CPL(A)",
+      subjectId: taken,
+      attemptNo: 1,
+      examDate: "2026-10-21",
+      result: "pass" as const,
+      correctionNote: "Corrected after review.",
+    };
+    await expect(
+      resubmitAttempt(correction, staff, "req-duplicate-correction"),
+    ).rejects.toMatchObject({ code: "CONFLICT" });
+    await expect(
+      resubmitAttempt({ ...correction, subjectId: original }, staff, "req-missing-slip"),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    await expect(
+      resubmitAttempt(
+        { ...correction, categoryCode: "MER", subjectId: await subjectId("MER-01") },
+        staff,
+        "req-unassigned",
+      ),
+    ).rejects.toMatchObject({ code: "VALIDATION_ERROR" });
+    const [unchanged] = await db.select().from(examAttempts).where(eq(examAttempts.id, attempt.id));
+    expect(unchanged).toMatchObject({
+      subjectId: original,
+      attemptNo: 1,
+      status: "returned",
+      version: 1,
+    });
+    expect(
+      await db.select().from(attemptRevisions).where(eq(attemptRevisions.attemptId, attempt.id)),
+    ).toHaveLength(0);
   });
 
   it("enforces the attempt identity unique constraint", async () => {

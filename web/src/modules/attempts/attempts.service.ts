@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { and, count, eq } from "drizzle-orm";
+import { and, count, desc, eq, ne } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import {
@@ -15,7 +15,7 @@ import {
   users,
 } from "@/db/schema";
 import { db } from "@/lib/db";
-import { AppError } from "@/lib/errors";
+import { AppError, hasDatabaseCode } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/audit.service";
 import type { SessionUser } from "@/modules/auth/guards";
 import { isStudentSubmissionEnabled } from "@/modules/student-portal/portal-settings";
@@ -39,6 +39,35 @@ import type {
 import { getAttemptForService } from "./attempts.repository";
 
 const QUARANTINE_PATTERN = /^quarantine\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
+
+function assertOwnQuarantineUpload(path: string, actorId: string): void {
+  if (!QUARANTINE_PATTERN.test(path)) {
+    throw new AppError("VALIDATION_ERROR", "Upload the result slip again.");
+  }
+  if (!path.startsWith(`quarantine/${actorId}/`)) {
+    throw new AppError("FORBIDDEN", "This upload does not belong to your session.");
+  }
+}
+
+async function readValidatedUpload(
+  input: Pick<AttemptCreateInput, "uploadPath" | "uploadMimeType">,
+) {
+  const stored = await downloadObject(input.uploadPath);
+  if (stored.size <= 0 || stored.size > MAX_SLIP_BYTES) {
+    await deleteObjectQuietly(input.uploadPath);
+    throw new AppError("FILE_TOO_LARGE", "The result slip must be 10 MiB or smaller.");
+  }
+
+  const sniffed = sniffMimeType(stored.bytes);
+  if (!sniffed || sniffed !== input.uploadMimeType) {
+    await deleteObjectQuietly(input.uploadPath);
+    throw new AppError(
+      "UNSUPPORTED_FILE_TYPE",
+      "The file content does not match an accepted PDF or image format.",
+    );
+  }
+  return { stored, sniffed };
+}
 
 export type CreatedAttempt = {
   attemptId: string;
@@ -109,14 +138,7 @@ export async function createAttempt(
     });
   }
 
-  if (!QUARANTINE_PATTERN.test(input.uploadPath)) {
-    throw new AppError("VALIDATION_ERROR", "Upload the result slip again.");
-  }
-
-  const expectedPrefix = `quarantine/${actor.id}/`;
-  if (!input.uploadPath.startsWith(expectedPrefix)) {
-    throw new AppError("FORBIDDEN", "This upload does not belong to your session.");
-  }
+  assertOwnQuarantineUpload(input.uploadPath, actor.id);
 
   const duplicate = await db
     .select({ id: examAttempts.id })
@@ -139,22 +161,7 @@ export async function createAttempt(
     });
   }
 
-  const stored = await downloadObject(input.uploadPath);
-
-  if (stored.size <= 0 || stored.size > MAX_SLIP_BYTES) {
-    await deleteObjectQuietly(input.uploadPath);
-    throw new AppError("FILE_TOO_LARGE", "The result slip must be 10 MiB or smaller.");
-  }
-
-  const sniffed = sniffMimeType(stored.bytes);
-  if (!sniffed || sniffed !== input.uploadMimeType) {
-    await deleteObjectQuietly(input.uploadPath);
-    throw new AppError(
-      "UNSUPPORTED_FILE_TYPE",
-      "The file content does not match an accepted PDF or image format.",
-    );
-  }
-
+  const { stored, sniffed } = await readValidatedUpload(input);
   const checksum = createHash("sha256").update(stored.bytes).digest("hex");
   const permanentPath = `slips/${student.id}/${input.categoryCode}/${crypto.randomUUID()}`;
 
@@ -596,11 +603,41 @@ export async function reopenAttempt(
   });
 }
 
+function duplicateCorrection(): AppError {
+  return new AppError("CONFLICT", "Check the highlighted fields.", {
+    fieldErrors: { attemptNo: ["This attempt number already exists for the subject."] },
+  });
+}
+
+async function prepareReplacementSlip(
+  input: NonNullable<ResubmitAttemptInput["replacementSlip"]>,
+  actorId: string,
+  studentId: string,
+  categoryCode: string,
+) {
+  assertOwnQuarantineUpload(input.uploadPath, actorId);
+  const { stored, sniffed } = await readValidatedUpload(input);
+  const storageKey = `slips/${studentId}/${categoryCode}/${crypto.randomUUID()}`;
+  await promoteQuarantineObject(input.uploadPath, storageKey, stored.bytes, sniffed, {
+    keepQuarantine: true,
+  });
+  return {
+    storageKey,
+    originalFilename: sanitiseFilename(input.uploadFilename),
+    mimeType: sniffed,
+    sizeBytes: stored.size,
+    checksumSha256: createHash("sha256").update(stored.bytes).digest("hex"),
+  };
+}
+
 export async function resubmitAttempt(
   input: ResubmitAttemptInput,
   actor: SessionUser,
   requestId: string,
 ): Promise<void> {
+  if (actor.role !== "staff" && actor.role !== "admin") {
+    throw new AppError("FORBIDDEN", "Only staff and administrators can correct returned results.");
+  }
   const attempt = await getAttemptForService(input.attemptId);
   if (!attempt) throw new AppError("NOT_FOUND", "The attempt does not exist.");
   if (attempt.status !== "returned") {
@@ -610,89 +647,188 @@ export async function resubmitAttempt(
     throw new AppError("STALE_VERSION", "This record changed. Reload and try again.");
   }
 
-  const slipRows = await db
-    .select({ id: resultSlips.id })
-    .from(resultSlips)
-    .where(and(eq(resultSlips.attemptId, attempt.id), eq(resultSlips.isCurrent, true)))
-    .limit(1);
+  const replacement = input.replacementSlip;
+  const newSlip = replacement
+    ? await prepareReplacementSlip(replacement, actor.id, attempt.studentId, attempt.categoryCode)
+    : undefined;
 
-  await db.transaction(async (tx) => {
-    const updated = await tx
-      .update(examAttempts)
-      .set({
-        examDate: input.examDate,
-        result: input.result,
-        score: input.score ?? null,
-        status: "awaiting_verification",
-        reviewedBy: null,
-        reviewedAt: null,
-        reviewNote: null,
-        documentVerified: false,
-        documentChecks: null,
-        studentNote: input.correctionNote,
-        resubmittedAt: new Date(),
-        version: sql`${examAttempts.version} + 1`,
-        updatedAt: new Date(),
-      })
-      .where(
-        and(
-          eq(examAttempts.id, attempt.id),
-          eq(examAttempts.version, input.version),
-          eq(examAttempts.status, "returned"),
-        ),
-      )
-      .returning({ id: examAttempts.id });
+  try {
+    await db.transaction(async (tx) => {
+      if (input.categoryCode !== attempt.categoryCode) {
+        const [assignment] = await tx
+          .select({ code: studentExamTypes.categoryCode })
+          .from(studentExamTypes)
+          .where(
+            and(
+              eq(studentExamTypes.studentId, attempt.studentId),
+              eq(studentExamTypes.categoryCode, input.categoryCode),
+            ),
+          )
+          .limit(1);
+        if (!assignment) {
+          throw new AppError("VALIDATION_ERROR", "Check the highlighted fields.", {
+            fieldErrors: { categoryCode: ["Choose an assigned exam type."] },
+          });
+        }
+      }
 
-    if (updated.length === 0) {
-      const current = await tx
-        .select({ status: examAttempts.status })
+      if (input.subjectId !== attempt.subjectId || input.categoryCode !== attempt.categoryCode) {
+        const [subject] = await tx
+          .select({ id: subjects.id })
+          .from(subjects)
+          .where(
+            and(
+              eq(subjects.id, input.subjectId),
+              eq(subjects.categoryCode, input.categoryCode),
+              eq(subjects.isActive, true),
+            ),
+          )
+          .limit(1);
+        if (!subject) {
+          throw new AppError("VALIDATION_ERROR", "Check the highlighted fields.", {
+            fieldErrors: { subjectId: ["Choose an active subject in the selected exam type."] },
+          });
+        }
+      }
+
+      const [duplicate] = await tx
+        .select({ id: examAttempts.id })
         .from(examAttempts)
-        .where(eq(examAttempts.id, attempt.id))
+        .where(
+          and(
+            eq(examAttempts.studentId, attempt.studentId),
+            eq(examAttempts.categoryCode, input.categoryCode),
+            eq(examAttempts.subjectId, input.subjectId),
+            eq(examAttempts.attemptNo, input.attemptNo),
+            ne(examAttempts.id, attempt.id),
+          ),
+        )
         .limit(1);
-      throw staleOrInvalid(current[0]?.status ?? "missing", "returned");
-    }
+      if (duplicate) throw duplicateCorrection();
 
-    await writeRevision(tx, {
-      attemptId: attempt.id,
-      snapshot: {
-        examDate: attempt.examDate,
-        attemptNo: attempt.attemptNo,
-        result: attempt.result,
-        score: attempt.score,
-        status: attempt.status,
-        reviewNote: attempt.reviewNote,
-        documentVerified: attempt.documentVerified,
-        version: attempt.version,
-      },
-      action: "resubmitted",
-      actor,
-      reason: input.correctionNote,
-      previousSlipId: slipRows[0]?.id ?? null,
-    });
+      const updated = await tx
+        .update(examAttempts)
+        .set({
+          categoryCode: input.categoryCode,
+          subjectId: input.subjectId,
+          attemptNo: input.attemptNo,
+          examDate: input.examDate,
+          result: input.result,
+          score: input.score ?? null,
+          status: "awaiting_verification",
+          reviewedBy: null,
+          reviewedAt: null,
+          reviewNote: null,
+          documentVerified: false,
+          documentChecks: null,
+          documentVerifiedBy: null,
+          documentVerifiedAt: null,
+          studentNote: input.correctionNote,
+          resubmittedAt: new Date(),
+          version: sql`${examAttempts.version} + 1`,
+          updatedAt: new Date(),
+        })
+        .where(
+          and(
+            eq(examAttempts.id, attempt.id),
+            eq(examAttempts.version, input.version),
+            eq(examAttempts.status, "returned"),
+          ),
+        )
+        .returning({ id: examAttempts.id });
 
-    await writeAudit(tx, {
-      requestId,
-      actorUserId: actor.id,
-      actorRole: actor.role,
-      action: "attempt.resubmitted",
-      entityType: "exam_attempt",
-      entityId: attempt.id,
-      summary: "Corrected and resubmitted a returned result",
-      before: {
-        status: attempt.status,
-        examDate: attempt.examDate,
-        result: attempt.result,
-        score: attempt.score,
-        version: attempt.version,
-      },
-      after: {
-        status: "awaiting_verification",
-        examDate: input.examDate,
-        result: input.result,
-        score: input.score ?? null,
-      },
+      if (updated.length === 0) {
+        const current = await tx
+          .select({ status: examAttempts.status })
+          .from(examAttempts)
+          .where(eq(examAttempts.id, attempt.id))
+          .limit(1);
+        throw staleOrInvalid(current[0]?.status ?? "missing", "returned");
+      }
+
+      const [currentSlip] = await tx
+        .select({ id: resultSlips.id })
+        .from(resultSlips)
+        .where(and(eq(resultSlips.attemptId, attempt.id), eq(resultSlips.isCurrent, true)))
+        .limit(1);
+      if (!currentSlip && !newSlip) {
+        throw new AppError("VALIDATION_ERROR", "Attach a Result Slip before resubmitting.");
+      }
+
+      if (newSlip) {
+        const [latest] = await tx
+          .select({ revisionNo: resultSlips.revisionNo })
+          .from(resultSlips)
+          .where(eq(resultSlips.attemptId, attempt.id))
+          .orderBy(desc(resultSlips.revisionNo))
+          .limit(1);
+        if (currentSlip) {
+          await tx
+            .update(resultSlips)
+            .set({ isCurrent: false })
+            .where(eq(resultSlips.id, currentSlip.id));
+        }
+        await tx.insert(resultSlips).values({
+          ...newSlip,
+          attemptId: attempt.id,
+          revisionNo: (latest?.revisionNo ?? 0) + 1,
+          uploadedBy: actor.id,
+          isCurrent: true,
+        });
+      }
+
+      await writeRevision(tx, {
+        attemptId: attempt.id,
+        snapshot: attempt,
+        action: "resubmitted",
+        actor,
+        reason: input.correctionNote,
+        previousSlipId: currentSlip?.id ?? null,
+      });
+
+      await writeAudit(tx, {
+        requestId,
+        actorUserId: actor.id,
+        actorRole: actor.role,
+        action: "attempt.resubmitted",
+        entityType: "exam_attempt",
+        entityId: attempt.id,
+        summary: "Corrected and resubmitted a returned result",
+        before: {
+          status: attempt.status,
+          categoryCode: attempt.categoryCode,
+          subjectId: attempt.subjectId,
+          attemptNo: attempt.attemptNo,
+          examDate: attempt.examDate,
+          result: attempt.result,
+          score: attempt.score,
+          version: attempt.version,
+        },
+        after: {
+          status: "awaiting_verification",
+          categoryCode: input.categoryCode,
+          subjectId: input.subjectId,
+          attemptNo: input.attemptNo,
+          examDate: input.examDate,
+          result: input.result,
+          score: input.score ?? null,
+          slipReplaced: Boolean(newSlip),
+        },
+      });
     });
-  });
+  } catch (error) {
+    if (newSlip) await deleteObjectQuietly(newSlip.storageKey);
+    const cause = error instanceof Error ? error.cause : undefined;
+    if (
+      hasDatabaseCode(cause) &&
+      cause.code === "23505" &&
+      (cause.constraint === "exam_attempts_identity_key" ||
+        ("constraint_name" in cause && cause.constraint_name === "exam_attempts_identity_key"))
+    )
+      throw duplicateCorrection();
+    throw error;
+  }
+  if (replacement) await deleteObjectQuietly(replacement.uploadPath);
 }
 
 export type StudentSubjectOption = {

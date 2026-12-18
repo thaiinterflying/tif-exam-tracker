@@ -1,6 +1,6 @@
 import { and, eq } from "drizzle-orm";
 
-import { examAttempts, resultSlips } from "@/db/schema";
+import { attemptRevisions, examAttempts, resultSlips } from "@/db/schema";
 import { db } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import type { SessionUser } from "@/modules/auth/guards";
@@ -52,7 +52,27 @@ export async function getAuthorisedSlip(
 export async function createAuthorisedDownload(
   attemptId: string,
   user: SessionUser,
+  revisionId?: string,
 ): Promise<string> {
+  if (revisionId) {
+    if (user.role !== "admin" && user.role !== "staff") {
+      throw new AppError("NOT_FOUND", "No previous Result Slip is available.");
+    }
+    const [previous] = await db
+      .select({ storageKey: resultSlips.storageKey })
+      .from(attemptRevisions)
+      .innerJoin(
+        resultSlips,
+        and(
+          eq(resultSlips.id, attemptRevisions.previousSlipId),
+          eq(resultSlips.attemptId, attemptRevisions.attemptId),
+        ),
+      )
+      .where(and(eq(attemptRevisions.attemptId, attemptId), eq(attemptRevisions.id, revisionId)))
+      .limit(1);
+    if (!previous) throw new AppError("NOT_FOUND", "No previous Result Slip is available.");
+    return createDownloadUrl(previous.storageKey);
+  }
   const slip = await getAuthorisedSlip(attemptId, user);
   return createDownloadUrl(slip.storageKey);
 }

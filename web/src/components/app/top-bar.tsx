@@ -13,6 +13,7 @@ import {
   DropdownMenuSeparator,
   DropdownMenuTrigger,
 } from "@/components/ui/dropdown-menu";
+import { useBreadcrumbLabel } from "@/components/app/breadcrumb-context";
 import { MobileNav } from "@/components/app/mobile-nav";
 import { signOutAction } from "@/modules/auth/actions";
 import type { AppRole } from "@/modules/auth/roles";
@@ -43,7 +44,11 @@ const ROLE_LABELS: Record<AppRole, string> = {
   student: "Student",
 };
 
-function breadcrumbTrail(pathname: string, role: AppRole): { label: string; href: string }[] {
+function breadcrumbTrail(
+  pathname: string,
+  role: AppRole,
+  currentLabel: string | undefined,
+): { label: string; href: string }[] {
   const segments = pathname.split("/").filter(Boolean);
   const root =
     role === "student"
@@ -54,6 +59,14 @@ function breadcrumbTrail(pathname: string, role: AppRole): { label: string; href
 
   if (pathname === "/my/results/new") {
     return [root, { label: "Submit result", href: pathname }];
+  }
+
+  if (segments.length === 2 && segments[0] === "verification") {
+    return [
+      root,
+      { label: "Verification", href: "/verification" },
+      { label: currentLabel ?? "Attempt details", href: pathname },
+    ];
   }
 
   const trail: { label: string; href: string }[] = [root];
@@ -80,7 +93,8 @@ export function TopBar({
   studentSubmission?: boolean;
 }) {
   const pathname = usePathname();
-  const trail = breadcrumbTrail(pathname, role);
+  const currentLabel = useBreadcrumbLabel(pathname);
+  const trail = breadcrumbTrail(pathname, role, currentLabel);
   const initials = name
     .split(/\s+/)
     .filter(Boolean)

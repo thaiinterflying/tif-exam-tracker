@@ -2,6 +2,7 @@ import { headers } from "next/headers";
 import { redirect } from "next/navigation";
 
 import { AppSidebar } from "@/components/app/app-sidebar";
+import { BreadcrumbProvider } from "@/components/app/breadcrumb-context";
 import { TopBar } from "@/components/app/top-bar";
 import { requireUser } from "@/modules/auth/guards";
 import { isStudentSubmissionEnabled } from "@/modules/student-portal/portal-settings";
@@ -36,17 +37,19 @@ export default async function AppLayout({ children }: { children: React.ReactNod
         )}
 
         <div className={user.mustChangePassword ? "flex min-w-0 flex-1 flex-col" : "flex min-w-0 flex-1 flex-col lg:pl-[248px]"}>
-          {!user.mustChangePassword && (
-            <TopBar
-              name={user.name}
-              email={user.email}
-              role={user.role}
-              studentSubmission={studentSubmission}
-            />
-          )}
-          <main id="main" tabIndex={-1} className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
-            <div className="mx-auto w-full max-w-[1200px]">{children}</div>
-          </main>
+          <BreadcrumbProvider>
+            {!user.mustChangePassword && (
+              <TopBar
+                name={user.name}
+                email={user.email}
+                role={user.role}
+                studentSubmission={studentSubmission}
+              />
+            )}
+            <main id="main" tabIndex={-1} className="flex-1 px-4 py-6 sm:px-6 lg:px-8">
+              <div className="mx-auto w-full max-w-[1200px]">{children}</div>
+            </main>
+          </BreadcrumbProvider>
         </div>
       </div>
     </div>

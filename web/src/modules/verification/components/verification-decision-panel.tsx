@@ -1,9 +1,10 @@
 "use client";
 
-import { useActionState, useEffect, useState } from "react";
+import { useActionState, useEffect, useRef, useState } from "react";
 import { CheckCircle2, RotateCcw, Undo2 } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
+import { Button } from "@/components/ui/button";
 import { Checkbox } from "@/components/ui/checkbox";
 import { Input } from "@/components/ui/input";
 import { Label } from "@/components/ui/label";
@@ -17,6 +18,21 @@ import {
   resubmitAttemptAction,
   returnAttemptAction,
 } from "@/modules/attempts/attempts.actions";
+
+import { ALLOWED_SLIP_MIME_TYPES } from "@/modules/slips/constants";
+import { uploadResultSlip, type UploadedSlip } from "@/modules/slips/upload-client";
+
+type CorrectionOptions = {
+  categories: {
+    code: string;
+    name: string;
+    subjects: { id: string; code: string; name: string }[];
+  }[];
+  categoryCode: string;
+  subjectId: string;
+  attemptNo: number;
+  hasSlip: boolean;
+};
 
 type AttemptSummary = {
   id: string;
@@ -38,7 +54,7 @@ function useRefreshOnSuccess(state: FormState, attemptId: string): void {
 function Feedback({ state }: { state: FormState }) {
   if (state.status === "success") {
     return (
-      <p role="status" className="text-success text-sm">
+      <p role="status" className="text-sm text-success">
         Decision recorded.
       </p>
     );
@@ -51,7 +67,7 @@ function Feedback({ state }: { state: FormState }) {
       <AlertDescription>
         <p className="font-medium">{state.message}</p>
         {state.requestId ? (
-          <p className="text-muted-foreground mt-1 font-mono text-xs">Request {state.requestId}</p>
+          <p className="mt-1 font-mono text-xs text-muted-foreground">Request {state.requestId}</p>
         ) : null}
       </AlertDescription>
     </Alert>
@@ -69,7 +85,7 @@ function ApproveForm({ attempt }: { attempt: AttemptSummary }) {
 
       <fieldset className="grid gap-3">
         <legend className="text-sm font-medium">Document checks</legend>
-        <p className="text-muted-foreground text-xs">
+        <p className="text-xs text-muted-foreground">
           All three checks are required before the result is approved.
         </p>
 
@@ -90,7 +106,7 @@ function ApproveForm({ attempt }: { attempt: AttemptSummary }) {
 
         {["checkIdentity", "checkSubjectDate", "checkResult"].map((field) =>
           fieldError(state, field) ? (
-            <p key={field} role="alert" className="text-destructive text-xs">
+            <p key={field} role="alert" className="text-xs text-destructive">
               {fieldError(state, field)}
             </p>
           ) : null,
@@ -128,7 +144,7 @@ function ReturnForm({ attempt }: { attempt: AttemptSummary }) {
           placeholder="Tell the student exactly what needs correcting."
         />
         {fieldError(state, "reason") ? (
-          <p className="text-destructive text-xs">{fieldError(state, "reason")}</p>
+          <p className="text-xs text-destructive">{fieldError(state, "reason")}</p>
         ) : null}
       </div>
 
@@ -152,7 +168,7 @@ function ReopenForm({ attempt }: { attempt: AttemptSummary }) {
       <button
         type="button"
         onClick={() => setOpen(true)}
-        className="border-border bg-background hover:bg-muted inline-flex h-10 items-center justify-center gap-2 rounded-md border px-4 text-sm font-medium"
+        className="inline-flex h-10 items-center justify-center gap-2 rounded-md border border-border bg-background px-4 text-sm font-medium hover:bg-muted"
       >
         <RotateCcw aria-hidden="true" className="size-4" />
         Reopen verified result
@@ -175,7 +191,7 @@ function ReopenForm({ attempt }: { attempt: AttemptSummary }) {
           aria-invalid={fieldError(state, "reason") ? true : undefined}
         />
         {fieldError(state, "reason") ? (
-          <p className="text-destructive text-xs">{fieldError(state, "reason")}</p>
+          <p className="text-xs text-destructive">{fieldError(state, "reason")}</p>
         ) : null}
       </div>
       <Feedback state={state} />
@@ -184,7 +200,7 @@ function ReopenForm({ attempt }: { attempt: AttemptSummary }) {
         <button
           type="button"
           onClick={() => setOpen(false)}
-          className="border-border bg-background hover:bg-muted h-10 rounded-md border px-4 text-sm font-medium"
+          className="h-10 rounded-md border border-border bg-background px-4 text-sm font-medium hover:bg-muted"
         >
           Cancel
         </button>
@@ -193,16 +209,139 @@ function ReopenForm({ attempt }: { attempt: AttemptSummary }) {
   );
 }
 
-function ResubmitForm({ attempt }: { attempt: AttemptSummary }) {
-  const [state, action] = useActionState(resubmitAttemptAction, idleFormState);
+function ResubmitForm({
+  attempt,
+  correction,
+}: {
+  attempt: AttemptSummary;
+  correction: CorrectionOptions;
+}) {
+  const [state, action, isPending] = useActionState(resubmitAttemptAction, idleFormState);
+  const [categoryCode, setCategoryCode] = useState(correction.categoryCode);
+  const [subjectId, setSubjectId] = useState(correction.subjectId);
+  const [upload, setUpload] = useState<UploadedSlip | null>(null);
+  const [progress, setProgress] = useState<number | null>(null);
+  const [uploadError, setUploadError] = useState<string | null>(null);
+  const fileInput = useRef<HTMLInputElement>(null);
+  const subjects =
+    correction.categories.find((category) => category.code === categoryCode)?.subjects ?? [];
   useRefreshOnSuccess(state, attempt.id);
+
+  async function replaceSlip(file: File): Promise<void> {
+    setUpload(null);
+    setUploadError(null);
+    setProgress(0);
+    try {
+      setUpload(await uploadResultSlip(file, setProgress));
+    } catch (error) {
+      setUploadError(error instanceof Error ? error.message : "The upload could not be completed.");
+      if (fileInput.current) fileInput.current.value = "";
+    } finally {
+      setProgress(null);
+    }
+  }
+
+  const categoryError = fieldError(state, "categoryCode");
+  const subjectError = fieldError(state, "subjectId");
+  const attemptError = fieldError(state, "attemptNo");
+  const slipError =
+    uploadError ??
+    (state.status === "error"
+      ? Object.entries(state.fieldErrors ?? {}).find(([field]) =>
+          field.startsWith("replacementSlip"),
+        )?.[1][0]
+      : undefined);
+  const selectClass =
+    "border-input bg-background h-10 w-full min-w-0 truncate rounded-md border px-3 text-sm";
 
   return (
     <form action={action} className="grid gap-4">
       <input type="hidden" name="attemptId" value={attempt.id} />
       <input type="hidden" name="version" value={attempt.version} />
 
+      {upload && (
+        <>
+          <input type="hidden" name="uploadPath" value={upload.path} />
+          <input type="hidden" name="uploadFilename" value={upload.filename} />
+          <input type="hidden" name="uploadMimeType" value={upload.mimeType} />
+          <input type="hidden" name="uploadSize" value={upload.size} />
+        </>
+      )}
       <div className="grid gap-3 sm:grid-cols-3">
+        <div className="grid min-w-0 gap-1.5">
+          <Label htmlFor="correction-category">Corrected exam type</Label>
+          <select
+            id="correction-category"
+            name="categoryCode"
+            required
+            value={categoryCode}
+            className={selectClass}
+            aria-invalid={Boolean(categoryError)}
+            aria-describedby={categoryError ? "correction-category-error" : undefined}
+            onChange={(event) => {
+              setCategoryCode(event.target.value);
+              setSubjectId(
+                event.target.value === correction.categoryCode ? correction.subjectId : "",
+              );
+            }}
+          >
+            {correction.categories.map((category) => (
+              <option key={category.code} value={category.code}>
+                {category.code} — {category.name}
+              </option>
+            ))}
+          </select>
+          {categoryError && (
+            <p id="correction-category-error" className="text-xs text-destructive">
+              {categoryError}
+            </p>
+          )}
+        </div>
+        <div className="grid min-w-0 gap-1.5">
+          <Label htmlFor="correction-subject">Corrected subject</Label>
+          <select
+            id="correction-subject"
+            name="subjectId"
+            required
+            value={subjectId}
+            className={selectClass}
+            aria-invalid={Boolean(subjectError)}
+            aria-describedby={subjectError ? "correction-subject-error" : undefined}
+            onChange={(event) => setSubjectId(event.target.value)}
+          >
+            <option value="">Choose a subject</option>
+            {subjects.map((subject) => (
+              <option key={subject.id} value={subject.id}>
+                {subject.code} — {subject.name}
+              </option>
+            ))}
+          </select>
+          {subjectError && (
+            <p id="correction-subject-error" className="text-xs text-destructive">
+              {subjectError}
+            </p>
+          )}
+        </div>
+        <div className="grid gap-1.5">
+          <Label htmlFor="correction-attempt">Corrected attempt number</Label>
+          <Input
+            id="correction-attempt"
+            name="attemptNo"
+            type="number"
+            min={1}
+            max={99}
+            step={1}
+            required
+            defaultValue={correction.attemptNo}
+            aria-invalid={Boolean(attemptError)}
+            aria-describedby={attemptError ? "correction-attempt-error" : undefined}
+          />
+          {attemptError && (
+            <p id="correction-attempt-error" className="text-xs text-destructive">
+              {attemptError}
+            </p>
+          )}
+        </div>
         <div className="grid gap-1.5">
           <Label htmlFor="correction-date">Corrected exam date</Label>
           <Input
@@ -215,7 +354,7 @@ function ResubmitForm({ attempt }: { attempt: AttemptSummary }) {
             aria-invalid={fieldError(state, "examDate") ? true : undefined}
           />
           {fieldError(state, "examDate") ? (
-            <p className="text-destructive text-xs">{fieldError(state, "examDate")}</p>
+            <p className="text-xs text-destructive">{fieldError(state, "examDate")}</p>
           ) : null}
         </div>
         <div className="grid gap-1.5">
@@ -224,7 +363,7 @@ function ResubmitForm({ attempt }: { attempt: AttemptSummary }) {
             id="correction-result"
             name="result"
             defaultValue={attempt.result}
-            className="border-input bg-background h-10 rounded-md border px-3 text-sm"
+            className="h-10 rounded-md border border-input bg-background px-3 text-sm"
           >
             <option value="pass">Pass</option>
             <option value="fail">Fail</option>
@@ -243,7 +382,7 @@ function ResubmitForm({ attempt }: { attempt: AttemptSummary }) {
             aria-invalid={fieldError(state, "score") ? true : undefined}
           />
           {fieldError(state, "score") ? (
-            <p className="text-destructive text-xs">{fieldError(state, "score")}</p>
+            <p className="text-xs text-destructive">{fieldError(state, "score")}</p>
           ) : null}
         </div>
       </div>
@@ -260,13 +399,76 @@ function ResubmitForm({ attempt }: { attempt: AttemptSummary }) {
           placeholder="Explain what was corrected. The previous values are kept in the revision history."
         />
         {fieldError(state, "correctionNote") ? (
-          <p className="text-destructive text-xs">{fieldError(state, "correctionNote")}</p>
+          <p className="text-xs text-destructive">{fieldError(state, "correctionNote")}</p>
         ) : null}
       </div>
 
+      <div className="grid gap-1.5">
+        <Label htmlFor="correction-slip">
+          Replace Result Slip{correction.hasSlip ? " (optional)" : " (required)"}
+        </Label>
+        <Input
+          ref={fileInput}
+          id="correction-slip"
+          type="file"
+          accept={ALLOWED_SLIP_MIME_TYPES.join(",")}
+          aria-describedby={`correction-slip-hint${slipError ? " correction-slip-error" : ""}`}
+          aria-invalid={Boolean(slipError)}
+          disabled={progress !== null || isPending}
+          onChange={(event) => {
+            const file = event.target.files?.[0];
+            if (file) void replaceSlip(file);
+            else setUpload(null);
+          }}
+        />
+        <p id="correction-slip-hint" className="text-xs text-muted-foreground">
+          PDF, PNG, JPEG, WebP or GIF up to 10 MiB.{" "}
+          {correction.hasSlip
+            ? "Leave blank to keep the current slip."
+            : "A slip is required to resubmit."}
+        </p>
+        <p className="text-sm text-muted-foreground" role="status">
+          {progress !== null
+            ? `Uploading ${progress}%`
+            : upload
+              ? `${upload.filename} uploaded`
+              : ""}
+        </p>
+        {(upload || uploadError) && (
+          <Button
+            type="button"
+            variant="outline"
+            size="sm"
+            className="justify-self-start"
+            disabled={isPending}
+            onClick={() => {
+              if (fileInput.current) fileInput.current.value = "";
+              setUpload(null);
+              setUploadError(null);
+            }}
+          >
+            Clear replacement
+          </Button>
+        )}
+        {slipError && (
+          <p id="correction-slip-error" role="alert" className="text-sm text-destructive">
+            {slipError}
+          </p>
+        )}
+      </div>
       <Feedback state={state} />
 
-      <SubmitButton pendingLabel="Resubmitting...">Resubmit for verification</SubmitButton>
+      <SubmitButton
+        pendingLabel="Resubmitting..."
+        disabled={
+          !subjectId ||
+          progress !== null ||
+          Boolean(uploadError) ||
+          (!correction.hasSlip && !upload)
+        }
+      >
+        Resubmit for verification
+      </SubmitButton>
     </form>
   );
 }
@@ -274,32 +476,40 @@ function ResubmitForm({ attempt }: { attempt: AttemptSummary }) {
 export function VerificationDecisionPanel({
   attempt,
   isAdmin,
+  correction,
 }: {
   attempt: AttemptSummary;
   isAdmin: boolean;
+  correction: CorrectionOptions | null;
 }) {
   return (
     <div className="grid gap-5">
       {attempt.status === "awaiting_verification" ? (
         <div className="grid gap-6 lg:grid-cols-2">
-          <section aria-labelledby="approve-heading" className="border-border bg-card grid gap-3 rounded-lg border p-5">
+          <section
+            aria-labelledby="approve-heading"
+            className="grid gap-3 rounded-lg border border-border bg-card p-5"
+          >
             <div>
               <h2 id="approve-heading" className="text-base font-semibold">
                 Approve
               </h2>
-              <p className="text-muted-foreground mt-1 text-sm">
+              <p className="mt-1 text-sm text-muted-foreground">
                 Confirms the slip and counts a pass as verified progress.
               </p>
             </div>
             <ApproveForm attempt={attempt} />
           </section>
 
-          <section aria-labelledby="return-heading" className="border-border bg-card grid gap-3 rounded-lg border p-5">
+          <section
+            aria-labelledby="return-heading"
+            className="grid gap-3 rounded-lg border border-border bg-card p-5"
+          >
             <div>
               <h2 id="return-heading" className="text-base font-semibold">
                 Return for correction
               </h2>
-              <p className="text-muted-foreground mt-1 text-sm">
+              <p className="mt-1 text-sm text-muted-foreground">
                 Sends the record back with a reason. One in-app notification is created.
               </p>
             </div>
@@ -308,24 +518,28 @@ export function VerificationDecisionPanel({
         </div>
       ) : null}
 
-      {attempt.status === "returned" ? (
-        <section className="border-border bg-card grid gap-3 rounded-lg border p-5">
+      {attempt.status === "returned" && correction ? (
+        <section className="grid gap-3 rounded-lg border border-border bg-card p-5">
           <div>
             <h2 className="text-base font-semibold">Correct and resubmit</h2>
-            <p className="text-muted-foreground mt-1 text-sm">
-              Staff may correct a returned record in Phase 1. The previous values and slip
-              reference are kept as a revision.
+            <p className="mt-1 text-sm text-muted-foreground">
+              The corrected result returns to the verification queue. The previous values and Result
+              Slip are kept in the revision history.
             </p>
           </div>
-          <ResubmitForm attempt={attempt} />
+          <ResubmitForm
+            key={`${attempt.id}:${attempt.version}`}
+            attempt={attempt}
+            correction={correction}
+          />
         </section>
       ) : null}
 
       {attempt.status === "verified" && isAdmin ? (
-        <section className="border-border bg-card grid gap-3 rounded-lg border p-5">
+        <section className="grid gap-3 rounded-lg border border-border bg-card p-5">
           <div>
             <h2 className="text-base font-semibold">Administrator reopen</h2>
-            <p className="text-muted-foreground mt-1 text-sm">
+            <p className="mt-1 text-sm text-muted-foreground">
               Returns a verified record to the queue. The verified state is preserved in the
               revision history.
             </p>

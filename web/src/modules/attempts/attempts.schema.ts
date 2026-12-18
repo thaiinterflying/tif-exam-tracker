@@ -86,16 +86,32 @@ export const reopenAttemptSchema = attemptDecisionSchema.extend({
     .max(500, "Use no more than 500 characters."),
 });
 
-export const resubmitAttemptSchema = attemptDecisionSchema.extend({
-  examDate,
-  result: z.enum(["pass", "fail"]),
-  score,
-  correctionNote: z
-    .string()
-    .trim()
-    .min(5, "Describe the correction.")
-    .max(1000, "Use no more than 1000 characters."),
-});
+export const resubmitAttemptSchema = attemptDecisionSchema
+  .merge(
+    attemptCreateSchema.pick({
+      categoryCode: true,
+      subjectId: true,
+      attemptNo: true,
+      examDate: true,
+      result: true,
+      score: true,
+    }),
+  )
+  .extend({
+    replacementSlip: attemptCreateSchema
+      .pick({
+        uploadPath: true,
+        uploadFilename: true,
+        uploadMimeType: true,
+        uploadSize: true,
+      })
+      .optional(),
+    correctionNote: z
+      .string()
+      .trim()
+      .min(5, "Describe the correction.")
+      .max(1000, "Use no more than 1000 characters."),
+  });
 
 export const attemptListQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),
