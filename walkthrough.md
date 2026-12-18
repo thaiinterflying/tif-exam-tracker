@@ -1730,3 +1730,43 @@ BLOCKERS:
 
 DESIGN CHANGES:
 - DC-019 replaces permanent deletion with Admin-only soft delete and restore. OQ-19 is resolved.
+
+## 2026-12-18 15:38 (Asia/Bangkok) — TASK-052 — Shared database migration and dashboard recovery
+
+STATUS: Rollout verified
+PRIORITY: High
+MODULE: attempts, reporting
+
+IMPLEMENTATION SUMMARY:
+Request 406341255 on Dashboard traced to the missing exam_attempts.deleted_at column. With owner authorization, the public application schema and the Drizzle migration journal were backed up in a permission-restricted PostgreSQL archive outside the repository. Verified the archive contents and read the complete archive with pg_restore before applying the existing migration to the shared database.
+
+FILES MODIFIED:
+- walkthrough.md
+
+TESTS EXECUTED:
+- pg_dump custom archive and pg_restore list and archive read passed. No restore to a database was performed.
+- npm run db:migrate passed. The migration journal recorded 0001, all three deletion columns exist, and the active identity index exists.
+- The December 2026 dashboard query passed after migration. Before migration the read-only probe returned PostgreSQL 42703.
+- Authenticated HTTP checks of /dashboard?month=2026-12 returned 200 on localhost and Vercel. Both rendered the KPI section and Recent attempts without the reported error.
+- Local and Vercel health checks reported database and storage OK and two migrations. The first local probe after migration returned 503 and the retry returned 200.
+
+PLAYWRIGHT RESULTS:
+Browser access was unavailable. The authenticated checks used the normal Auth.js sign-in endpoint and inspected the server-rendered HTML.
+
+ACCEPTANCE CRITERIA RESULTS:
+- The failing Dashboard query and authenticated Dashboard recovered in both environments.
+
+ISSUES FOUND:
+- Shared database had applied migration 0000 only.
+
+ISSUES FIXED:
+- Applied the approved migration 0001_submission_soft_delete.
+
+REMAINING ISSUES:
+- No open issue for request 406341255 in the verified dashboard checks.
+
+BLOCKERS:
+- None for the rollout.
+
+DESIGN CHANGES:
+- DC-019 rollout. No change to the approved design.
