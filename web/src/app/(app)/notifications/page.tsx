@@ -151,9 +151,18 @@ export default async function NotificationsPage({ searchParams }: { searchParams
                   </p>
                 </div>
                 <div className="flex shrink-0 flex-col items-start gap-2 sm:items-end">
-                  {row.attemptId ? (
+                  {row.attemptId &&
+                  (user.role !== "student" || row.attemptStatus === "returned") ? (
                     <Button variant="ghost" size="sm" asChild>
-                      <Link href={`/verification/${row.attemptId}`}>Open result</Link>
+                      <Link
+                        href={
+                          user.role === "student"
+                            ? `/my/results/${row.attemptId}/correct`
+                            : `/verification/${row.attemptId}`
+                        }
+                      >
+                        {user.role === "student" ? "Correct returned result" : "Open result"}
+                      </Link>
                     </Button>
                   ) : null}
                   {tab === "own" && unread ? <MarkReadButton notificationId={row.id} /> : null}

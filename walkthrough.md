@@ -1609,3 +1609,124 @@ TESTS EXECUTED:
 - Local Playwright suite: 48 passed, 1 skipped. Verified Student rows have no Role button and still show Reset.
 - Verified both student role changes are rejected without changing the role or student link. Staff-to-admin and admin-to-staff changes still work.
 - Restarted localhost:3000; health check reported database and storage OK. No live account role was changed.
+
+## 2026-12-18 13:54 (Asia/Bangkok) — TASK-032 — Student correction and resubmission
+
+STATUS: Done
+PRIORITY: High
+MODULE: attempts, student portal
+
+IMPLEMENTATION SUMMARY:
+Students use the existing sign-in to open their own returned result from My progress or its in-app notice. They can change the exam type, subject and attempt number, keep or replace the private Result Slip, and resubmit the same record for verification. Server checks scope the page, action, correction upload and revision downloads to the linked student. The transaction preserves the previous values and attachment reference and audits the resubmission as the student.
+
+FILES CREATED:
+- `web/src/app/(app)/my/results/[attemptId]/correct/page.tsx`
+- `web/src/app/(app)/my/results/[attemptId]/correct/loading.tsx`
+- `web/src/app/(app)/my/results/[attemptId]/correct/error.tsx`
+
+FILES MODIFIED:
+- `design+screen+task.md`
+- `web/e2e/student-submission.spec.ts`
+- `web/src/app/(app)/my/progress/page.tsx`
+- `web/src/app/(app)/notifications/page.tsx`
+- `web/src/app/api/slips/upload-url/route.ts`
+- `web/src/components/app/top-bar.tsx`
+- `web/src/modules/attempts/attempts.actions.ts`
+- `web/src/modules/attempts/attempts.integration.test.ts`
+- `web/src/modules/attempts/attempts.repository.ts`
+- `web/src/modules/attempts/attempts.schema.ts`
+- `web/src/modules/attempts/attempts.service.ts`
+- `web/src/modules/notifications/notifications.repository.ts`
+- `web/src/modules/slips/slips.service.ts`
+- `web/src/modules/slips/upload-client.ts`
+- `web/src/modules/verification/components/verification-decision-panel.tsx`
+
+TESTS EXECUTED:
+- `npm run lint` and `npm run typecheck` passed.
+- `npm run test:unit` passed, 71 tests in 11 files.
+- `npm run test:integration` passed, 43 tests in 7 files, against the dedicated database.
+- The Next.js production build passed and included `/my/results/[attemptId]/correct`.
+- `playwright test --workers=1` passed against the dedicated database and a temporary private Supabase bucket, 50 passed and 1 skipped in 44.2s.
+
+PLAYWRIGHT RESULTS:
+Desktop Chromium verified student sign-in, return, editing exam type and subject, attempt number change, real replacement upload, resubmission and administrator approval. The staff correction regression passed. Desktop skipped the mobile-only navigation test, which passed in the mobile Chrome project.
+
+ACCEPTANCE CRITERIA RESULTS:
+- AC-032-01 / AC-032-03: The existing portal and role coverage passed. The correction integration test rejected access and resubmission for another student's attempt.
+- AC-032-02: Integration and Playwright passed for an owned returned attempt. The queue showed the corrected exam type, updated attempt number and replacement filename after resubmission.
+- AC-032-04: With the portal off, the correction service returned `not_found` for the linked student.
+- AC-032-05: The staff correction and administrator verification workflow passed.
+
+ISSUES FOUND:
+- The first isolated build used a cross-drive dependency junction, which webpack could not resolve.
+- Early browser runs exposed a delayed/ignored server-action redirect, an inherited staff session in the student test, and a race reading the verification URL before navigation. A fresh test database also lacked the existing negative test's student fixture.
+
+ISSUES FIXED:
+- Built on the same drive. Used the existing client-side success navigation pattern and moved best-effort quarantine cleanup after the action response.
+- Used an empty browser storage state for student sign-in, waited for the verification route before capturing its URL and seeded the isolated test environment. Removed the temporary Storage buckets for the verification runs.
+
+REMAINING ISSUES:
+- The automatic command policy blocked removal of the initial local scratch build copy. It is outside the repository and contains test artifacts only.
+
+BLOCKERS:
+- None for the correction workflow.
+
+DESIGN CHANGES:
+- DC-018. Existing student sign-in, with the portal switch gating correction independently of self-submission.
+
+The scratch copy is outside the repository. Its contents were not fully inventoried; the automatic command policy also declined a targeted cleanup of its copied browser state.
+
+## 2026-12-18 14:11 (Asia/Bangkok) — TASK-052 — Soft-delete and restore submissions
+
+STATUS: Done
+PRIORITY: High
+MODULE: attempts, reporting, audit
+
+IMPLEMENTATION SUMMARY:
+Administrators can soft-delete after entering a reason and confirming, then review and restore the submission from Deleted submissions. Active queries exclude deleted attempts and the original attempt, status, slips and revisions remain available for audit. Deletion and restore write before/after audit events in the same transaction. A new active result can reuse a deleted identity, and a restore fails without changes when that identity is occupied.
+
+FILES CREATED:
+- `web/src/app/(app)/deleted-submissions/{page,loading,error}.tsx`
+- `web/src/db/migrations/0001_submission_soft_delete.sql` and `web/src/db/migrations/meta/0001_snapshot.json`
+- `web/src/modules/attempts/components/submission-deletion-dialog.tsx`
+- `web/src/modules/attempts/deleted-submissions.{actions,repository,service,integration.test}.ts`
+
+FILES MODIFIED:
+- `design+screen+task.md`
+- `web/e2e/{negative,result-flow}.spec.ts`
+- `web/src/app/(app)/{layout.tsx,audit/page.tsx,verification/[attemptId]/page.tsx}`
+- `web/src/components/app/{nav-items,top-bar}.tsx`
+- `web/src/db/{schema/index.ts,migrations/meta/_journal.json}`
+- `web/src/modules/attempts/attempts.{repository,schema,service}.ts`
+- `web/src/modules/{audit/audit.service,auth/policy,notifications/notifications.repository,reporting/reporting.repository,slips/slips.service,students/students.repository,students/students.service}.ts`
+
+TESTS EXECUTED:
+- `npm run db:generate -- --name submission_soft_delete` generated migration 0001. It applied successfully on the dedicated local test database.
+- `npm run lint`, `npm run typecheck` and the Next.js production build passed.
+- `npm run test:unit` passed, 71 tests. `npm run test:integration` passed, 45 tests.
+- `playwright test --workers=1` ran against the dedicated database and a private test bucket, 51 passed and 1 skipped in 54.8s. Temporary buckets from the verification runs were removed.
+- `EXPLAIN (ANALYZE, BUFFERS)` on the deleted-list query exercised `exam_attempts_deleted_at_idx` with sequential scans disabled in the test transaction. Verified the active unique index and deletion actor index exist.
+
+PLAYWRIGHT RESULTS:
+Desktop Chromium confirmed Admin reason, cancel, delete, audit, absence from active records and restoration to Verified. Staff had no delete action and received HTTP 403 for the archive. The mobile-only navigation test was skipped on desktop and passed on mobile Chrome.
+
+ACCEPTANCE CRITERIA RESULTS:
+- AC-052-01: Pass. Server role, required reason, stale version, and transactional deletion/restoration audit were tested.
+- AC-052-02: Pass. Active records, verification counts, student progress and attempt numbering, dashboard KPIs, monthly export and compliance queries excluded deleted submissions.
+- AC-052-03: Pass. Retained attachment IDs and admin-only slip access were verified. The archive shows the deletion actor, timestamp and reason and links to the audit history.
+- AC-052-04: Pass. Restore returned the original verified result and refused an occupied active identity without an audit or a state change.
+
+ISSUES FOUND:
+- An early integration assertion used the wrong progress field name. Initial browser runs found a negative test that assumed active students existed and a streamed forbidden page whose HTTP status was 200.
+
+ISSUES FIXED:
+- Asserted the actual progress field, handled the valid empty fixture in the negative test, and moved the archive permission guard before the authenticated shell's loading boundary. Browser and integration tests then passed.
+
+REMAINING ISSUES:
+- The shared database migration and deployment were not performed. Rollout requires the backup and migration described in DC-019.
+
+BLOCKERS:
+- None for implementation or isolated verification.
+
+DESIGN CHANGES:
+- DC-019 replaces permanent deletion with Admin-only soft delete and restore. OQ-19 is resolved.

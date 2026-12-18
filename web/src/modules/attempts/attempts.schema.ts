@@ -58,6 +58,23 @@ export const attemptDecisionSchema = z.object({
   version: z.coerce.number().int().min(1),
 });
 
+export const correctionAttemptIdSchema = attemptDecisionSchema.shape.attemptId;
+
+export const deleteSubmissionSchema = attemptDecisionSchema.extend({
+  reason: z
+    .string()
+    .trim()
+    .min(1, "Enter a reason for deletion.")
+    .max(1000, "Use no more than 1000 characters.")
+    .refine(
+      (reason) => !/[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/u.test(reason),
+      "Remove unsupported characters.",
+    ),
+});
+
+export const restoreSubmissionSchema = attemptDecisionSchema;
+export const deletedSubmissionsPageSchema = z.coerce.number().int().min(1).max(10000);
+
 export const approveAttemptSchema = attemptDecisionSchema.extend({
   checkIdentity: z.literal("on", {
     errorMap: () => ({ message: "Confirm the student identity check." }),
@@ -106,12 +123,12 @@ export const resubmitAttemptSchema = attemptDecisionSchema
         uploadSize: true,
       })
       .optional(),
-    correctionNote: z
-      .string()
-      .trim()
-      .min(5, "Describe the correction.")
-      .max(1000, "Use no more than 1000 characters."),
+    correctionNote: z.string().trim().max(1000, "Use no more than 1000 characters.").default(""),
   });
+
+export const staffResubmitAttemptSchema = resubmitAttemptSchema.extend({
+  correctionNote: z.string().trim().min(5, "Describe the correction.").max(1000),
+});
 
 export const attemptListQuerySchema = z.object({
   q: z.string().trim().max(100).optional(),

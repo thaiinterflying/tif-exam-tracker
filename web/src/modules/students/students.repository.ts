@@ -8,6 +8,7 @@ import {
   exists,
   ilike,
   inArray,
+  isNull,
   min,
   or,
   type SQL,
@@ -236,6 +237,7 @@ export async function listStudents(query: StudentListQuery): Promise<StudentList
       .where(
         and(
           inArray(examAttempts.studentId, ids),
+          isNull(examAttempts.deletedAt),
           eq(examAttempts.status, "verified"),
           eq(examAttempts.result, "pass"),
         ),
@@ -248,7 +250,7 @@ export async function listStudents(query: StudentListQuery): Promise<StudentList
         value: min(examAttempts.examDate),
       })
       .from(examAttempts)
-      .where(inArray(examAttempts.studentId, ids))
+      .where(and(inArray(examAttempts.studentId, ids), isNull(examAttempts.deletedAt)))
       .groupBy(examAttempts.studentId, examAttempts.categoryCode),
     db
       .select({ categoryCode: subjects.categoryCode, value: count() })
@@ -334,7 +336,7 @@ export async function listStudentAttempts(studentId: string) {
       resultSlips,
       and(eq(resultSlips.attemptId, examAttempts.id), eq(resultSlips.isCurrent, true)),
     )
-    .where(eq(examAttempts.studentId, studentId))
+    .where(and(eq(examAttempts.studentId, studentId), isNull(examAttempts.deletedAt)))
     .orderBy(desc(examAttempts.examDate), asc(examAttempts.attemptNo))
     .limit(500);
 }

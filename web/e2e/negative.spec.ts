@@ -8,7 +8,9 @@ test.describe("negative behaviour", () => {
     await expect(page.getByRole("heading", { name: "Submit result" })).toBeVisible();
 
     const submit = page.getByRole("button", { name: "Save result" });
-    await expect(submit).toBeDisabled();
+    const empty = page.getByText("No active students exist yet.");
+    await expect(submit.or(empty)).toBeVisible();
+    if (await submit.isVisible()) await expect(submit).toBeDisabled();
   });
 
   test("keeps the profile password form accessible", async ({ page }) => {

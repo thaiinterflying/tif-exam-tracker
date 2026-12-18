@@ -57,8 +57,21 @@ function breadcrumbTrail(
 
   if (segments.length === 0 || pathname === root.href) return [];
 
+  if (pathname === "/deleted-submissions") {
+    return [root, { label: "Deleted submissions", href: pathname }];
+  }
+
   if (pathname === "/my/results/new") {
     return [root, { label: "Submit result", href: pathname }];
+  }
+
+  if (
+    segments.length === 4 &&
+    segments[0] === "my" &&
+    segments[1] === "results" &&
+    segments[3] === "correct"
+  ) {
+    return [root, { label: "Correct returned result", href: pathname }];
   }
 
   if (segments.length === 2 && segments[0] === "verification") {

@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 
-import { and, count, desc, eq, ne } from "drizzle-orm";
+import { and, count, desc, eq, isNull, ne } from "drizzle-orm";
 import { sql } from "drizzle-orm";
 
 import {
@@ -18,7 +18,10 @@ import { db } from "@/lib/db";
 import { AppError, hasDatabaseCode } from "@/lib/errors";
 import { writeAudit } from "@/modules/audit/audit.service";
 import type { SessionUser } from "@/modules/auth/guards";
-import { isStudentSubmissionEnabled } from "@/modules/student-portal/portal-settings";
+import {
+  isStudentPortalEnabled,
+  isStudentSubmissionEnabled,
+} from "@/modules/student-portal/portal-settings";
 import {
   deleteObjectQuietly,
   downloadObject,
@@ -36,7 +39,12 @@ import type {
   ReturnAttemptInput,
   StudentAttemptCreateInput,
 } from "./attempts.types";
-import { getAttemptForService } from "./attempts.repository";
+import {
+  getAttemptForService,
+  getVerificationDetail,
+  listAttemptRevisions,
+  listCorrectionCategories,
+} from "./attempts.repository";
 
 const QUARANTINE_PATTERN = /^quarantine\/[0-9a-f-]{36}\/[0-9a-f-]{36}$/;
 
@@ -146,6 +154,7 @@ export async function createAttempt(
     .where(
       and(
         eq(examAttempts.studentId, student.id),
+        isNull(examAttempts.deletedAt),
         eq(examAttempts.categoryCode, input.categoryCode),
         eq(examAttempts.subjectId, input.subjectId),
         eq(examAttempts.attemptNo, input.attemptNo),
@@ -175,6 +184,7 @@ export async function createAttempt(
         .where(
           and(
             eq(examAttempts.studentId, student.id),
+            isNull(examAttempts.deletedAt),
             eq(examAttempts.categoryCode, input.categoryCode),
             eq(examAttempts.subjectId, input.subjectId),
             eq(examAttempts.attemptNo, input.attemptNo),
@@ -399,6 +409,7 @@ export async function approveAttempt(
       .where(
         and(
           eq(examAttempts.id, attempt.id),
+          isNull(examAttempts.deletedAt),
           eq(examAttempts.version, input.version),
           eq(examAttempts.status, "awaiting_verification"),
         ),
@@ -462,6 +473,7 @@ export async function returnAttempt(
       .where(
         and(
           eq(examAttempts.id, attempt.id),
+          isNull(examAttempts.deletedAt),
           eq(examAttempts.version, input.version),
           eq(examAttempts.status, "awaiting_verification"),
         ),
@@ -556,6 +568,7 @@ export async function reopenAttempt(
       .where(
         and(
           eq(examAttempts.id, attempt.id),
+          isNull(examAttempts.deletedAt),
           eq(examAttempts.version, input.version),
           eq(examAttempts.status, "verified"),
         ),
@@ -630,15 +643,76 @@ async function prepareReplacementSlip(
   };
 }
 
+async function correctionOwner(actor: SessionUser): Promise<string> {
+  if (
+    actor.role !== "student" ||
+    !actor.isActive ||
+    actor.mustChangePassword ||
+    !actor.studentId ||
+    !(await isStudentPortalEnabled())
+  ) {
+    throw new AppError("NOT_FOUND", "The attempt does not exist.");
+  }
+  const [student] = await db
+    .select({ id: students.id })
+    .from(students)
+    .where(and(eq(students.id, actor.studentId), eq(students.status, "active")))
+    .limit(1);
+  if (!student) throw new AppError("NOT_FOUND", "The attempt does not exist.");
+  return student.id;
+}
+
+export async function canUploadCorrectionSlip(
+  attemptId: string,
+  actor: SessionUser,
+): Promise<boolean> {
+  try {
+    const owner = await correctionOwner(actor);
+    const attempt = await getAttemptForService(attemptId, owner);
+    return attempt?.status === "returned";
+  } catch (error) {
+    if (error instanceof AppError && error.code === "NOT_FOUND") return false;
+    throw error;
+  }
+}
+
+export async function getOwnCorrection(
+  attemptId: string,
+  actor: SessionUser,
+): Promise<
+  | { status: "not_found" }
+  | { status: "not_returned" }
+  | {
+      status: "returned";
+      attempt: NonNullable<Awaited<ReturnType<typeof getVerificationDetail>>>;
+      categories: Awaited<ReturnType<typeof listCorrectionCategories>>;
+      revisions: Awaited<ReturnType<typeof listAttemptRevisions>>;
+    }
+> {
+  let owner: string;
+  try {
+    owner = await correctionOwner(actor);
+  } catch (error) {
+    if (error instanceof AppError && error.code === "NOT_FOUND") return { status: "not_found" };
+    throw error;
+  }
+  const attempt = await getVerificationDetail(attemptId, owner);
+  if (!attempt) return { status: "not_found" };
+  if (attempt.status !== "returned") return { status: "not_returned" };
+  const [categories, revisions] = await Promise.all([
+    listCorrectionCategories(attempt),
+    listAttemptRevisions(attempt.id, owner),
+  ]);
+  return { status: "returned", attempt, categories, revisions };
+}
+
 export async function resubmitAttempt(
   input: ResubmitAttemptInput,
   actor: SessionUser,
   requestId: string,
 ): Promise<void> {
-  if (actor.role !== "staff" && actor.role !== "admin") {
-    throw new AppError("FORBIDDEN", "Only staff and administrators can correct returned results.");
-  }
-  const attempt = await getAttemptForService(input.attemptId);
+  const owner = actor.role === "student" ? await correctionOwner(actor) : undefined;
+  const attempt = await getAttemptForService(input.attemptId, owner);
   if (!attempt) throw new AppError("NOT_FOUND", "The attempt does not exist.");
   if (attempt.status !== "returned") {
     throw new AppError("INVALID_TRANSITION", "Only a returned record can be resubmitted.");
@@ -697,6 +771,7 @@ export async function resubmitAttempt(
         .where(
           and(
             eq(examAttempts.studentId, attempt.studentId),
+            isNull(examAttempts.deletedAt),
             eq(examAttempts.categoryCode, input.categoryCode),
             eq(examAttempts.subjectId, input.subjectId),
             eq(examAttempts.attemptNo, input.attemptNo),
@@ -723,7 +798,7 @@ export async function resubmitAttempt(
           documentChecks: null,
           documentVerifiedBy: null,
           documentVerifiedAt: null,
-          studentNote: input.correctionNote,
+          studentNote: input.correctionNote || attempt.studentNote,
           resubmittedAt: new Date(),
           version: sql`${examAttempts.version} + 1`,
           updatedAt: new Date(),
@@ -731,8 +806,10 @@ export async function resubmitAttempt(
         .where(
           and(
             eq(examAttempts.id, attempt.id),
+            isNull(examAttempts.deletedAt),
             eq(examAttempts.version, input.version),
             eq(examAttempts.status, "returned"),
+            owner ? eq(examAttempts.studentId, owner) : undefined,
           ),
         )
         .returning({ id: examAttempts.id });
@@ -782,7 +859,7 @@ export async function resubmitAttempt(
         snapshot: attempt,
         action: "resubmitted",
         actor,
-        reason: input.correctionNote,
+        reason: input.correctionNote || null,
         previousSlipId: currentSlip?.id ?? null,
       });
 
@@ -822,13 +899,13 @@ export async function resubmitAttempt(
     if (
       hasDatabaseCode(cause) &&
       cause.code === "23505" &&
-      (cause.constraint === "exam_attempts_identity_key" ||
-        ("constraint_name" in cause && cause.constraint_name === "exam_attempts_identity_key"))
+      (cause.constraint === "exam_attempts_active_identity_key" ||
+        ("constraint_name" in cause &&
+          cause.constraint_name === "exam_attempts_active_identity_key"))
     )
       throw duplicateCorrection();
     throw error;
   }
-  if (replacement) await deleteObjectQuietly(replacement.uploadPath);
 }
 
 export type StudentSubjectOption = {
@@ -885,7 +962,7 @@ export async function getStudentAttemptContext(
   const attemptRows = await db
     .select({ subjectId: examAttempts.subjectId, attemptNo: examAttempts.attemptNo })
     .from(examAttempts)
-    .where(eq(examAttempts.studentId, student.id));
+    .where(and(eq(examAttempts.studentId, student.id), isNull(examAttempts.deletedAt)));
 
   const maxBySubject = new Map<string, number>();
   for (const row of attemptRows) {

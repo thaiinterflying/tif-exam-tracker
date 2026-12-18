@@ -1,16 +1,19 @@
 "use server";
 
+import { after } from "next/server";
 import type { ActionResult } from "@/lib/action-result";
 import { AppError } from "@/lib/errors";
 import { toFormState, type FormState } from "@/lib/form-state";
 import { runAction } from "@/modules/shared/action-wrapper";
 import { requireActionRole } from "@/modules/auth/guards";
+import { deleteObjectQuietly } from "@/modules/slips/storage";
 
 import {
   approveAttemptSchema,
   attemptCreateSchema,
   reopenAttemptSchema,
   resubmitAttemptSchema,
+  staffResubmitAttemptSchema,
   returnAttemptSchema,
   studentAttemptCreateSchema,
 } from "./attempts.schema";
@@ -223,12 +226,13 @@ export async function resubmitAttemptAction(
   const result = await runAction({
     name: "attempt.resubmit",
     authorize: async () => {
-      const user = await requireActionRole("admin", "staff");
+      const user = await requireActionRole("admin", "staff", "student");
       return { actorId: user.id };
     },
     execute: async ({ requestId }) => {
-      const user = await requireActionRole("admin", "staff");
-      const parsed = resubmitAttemptSchema.safeParse({
+      const user = await requireActionRole("admin", "staff", "student");
+      const schema = user.role === "student" ? resubmitAttemptSchema : staffResubmitAttemptSchema;
+      const parsed = schema.safeParse({
         attemptId: String(formData.get("attemptId") ?? ""),
         version: String(formData.get("version") ?? ""),
         examDate: String(formData.get("examDate") ?? ""),
@@ -237,7 +241,7 @@ export async function resubmitAttemptAction(
         categoryCode: formData.get("categoryCode"),
         subjectId: formData.get("subjectId"),
         attemptNo: formData.get("attemptNo"),
-        correctionNote: formData.get("correctionNote"),
+        correctionNote: formData.get("correctionNote") ?? undefined,
         replacementSlip: formData.has("uploadPath")
           ? {
               uploadPath: formData.get("uploadPath"),
@@ -249,13 +253,11 @@ export async function resubmitAttemptAction(
       });
       if (!parsed.success) throw parsed.error;
       await resubmitAttempt(parsed.data, user, requestId);
+      const uploadPath = parsed.data.replacementSlip?.uploadPath;
+      if (uploadPath) after(() => deleteObjectQuietly(uploadPath));
       return { attemptId: parsed.data.attemptId };
     },
   });
-
-  if (result.ok) {
-    // The client reloads the verification detail after a decision.
-  }
 
   return toFormState(result);
 }

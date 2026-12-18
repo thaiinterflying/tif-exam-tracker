@@ -66,6 +66,7 @@ export type AuditQuery = {
   pageSize: number;
   actorUserId?: string;
   entityType?: string;
+  entityId?: string;
   action?: string;
   query?: string;
   from?: string;
@@ -77,6 +78,7 @@ export async function listAuditEntries(query: AuditQuery) {
 
   if (query.actorUserId) conditions.push(eq(auditLog.actorUserId, query.actorUserId));
   if (query.entityType) conditions.push(eq(auditLog.entityType, query.entityType));
+  if (query.entityId) conditions.push(eq(auditLog.entityId, query.entityId));
   if (query.action) conditions.push(eq(auditLog.action, query.action));
   if (query.from) conditions.push(gte(auditLog.createdAt, new Date(`${query.from}T00:00:00+07:00`)));
   if (query.to) conditions.push(lte(auditLog.createdAt, new Date(`${query.to}T23:59:59.999+07:00`)));
@@ -97,6 +99,8 @@ export async function listAuditEntries(query: AuditQuery) {
       entityType: auditLog.entityType,
       entityId: auditLog.entityId,
       summary: auditLog.summary,
+      before: auditLog.before,
+      after: auditLog.after,
       createdAt: auditLog.createdAt,
       actorName: users.name,
     })

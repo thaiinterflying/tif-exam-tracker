@@ -205,16 +205,26 @@ export const examAttempts = pgTable(
     }),
     documentVerifiedAt: timestamp("document_verified_at", { withTimezone: true }),
     documentChecks: jsonb("document_checks").$type<Record<string, boolean>>(),
+    deletedAt: timestamp("deleted_at", { withTimezone: true }),
+    deletedBy: uuid("deleted_by").references(() => users.id, { onDelete: "restrict" }),
+    deletionReason: text("deletion_reason"),
     version: integer("version").notNull().default(1),
     ...timestamps,
   },
   (table) => [
-    unique("exam_attempts_identity_key").on(
+    uniqueIndex("exam_attempts_active_identity_key").on(
       table.studentId,
       table.categoryCode,
       table.subjectId,
       table.attemptNo,
-    ),
+    ).where(sql`${table.deletedAt} is null`),
+    check("exam_attempts_deletion_metadata_check", sql`(
+      (${table.deletedAt} is null and ${table.deletedBy} is null and ${table.deletionReason} is null)
+      or (${table.deletedAt} is not null and ${table.deletedBy} is not null
+        and ${table.deletionReason} is not null and length(btrim(${table.deletionReason})) between 1 and 1000)
+    )`),
+    index("exam_attempts_deleted_at_idx").on(table.deletedAt).where(sql`${table.deletedAt} is not null`),
+    index("exam_attempts_deleted_by_idx").on(table.deletedBy),
     foreignKey({
       columns: [table.subjectId, table.categoryCode],
       foreignColumns: [subjects.id, subjects.categoryCode],

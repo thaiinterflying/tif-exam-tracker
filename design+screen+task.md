@@ -17,7 +17,7 @@
 | Last updated | 2026-11-10 12:20 (Asia/Bangkok) |
 | Timezone | `Asia/Bangkok` (UTC+7) for all business dates and displayed timestamps |
 | Document status | Phase 1 implemented; student portal read-only and self-submission implemented and feature-flagged; staff and student sign-in pages separated; Vercel deployment and final sign-off pending |
-| Planning status | Phase 1 complete; TASK-032 Phase 2A and TASK-051 self-submission delivered, Phase 2B correction blocked; TASK-049 and TASK-050 In Progress |
+| Planning status | Phase 1 complete; TASK-032 student portal and correction and TASK-051 self-submission delivered; TASK-049 and TASK-050 In Progress |
 | Confirmed requirements | 18 |
 | Derived requirements | 13 |
 | Proposed requirements (accepted for Phase 1) | 6 |
@@ -97,7 +97,7 @@ assumes an answer to a blocked question.
 
 | Blocker | Description | Affected |
 | --- | --- | --- |
-| BLK-01 | Student correction is not approved; the read-only portal was approved on 2026-11-09 (DC-006) and self-submission on 2026-11-10 (DC-012) | REQ-042, TASK-032, SCR-018 |
+| BLK-01 | Resolved for implementation in DC-018. Verification of the ownership controls is tracked in TASK-032. | REQ-042, TASK-032, SCR-018 |
 | BLK-02 | Email delivery service not selected or approved | REQ-043, FEAT-023 email channel |
 | BLK-03 | MER window, retake limit, result validity and credit rules unconfirmed | REQ-044, BR-006, BR-043 |
 | BLK-04 | Production data residency and SharePoint/Microsoft decision pending | REQ-045, DD-03 |
@@ -114,7 +114,7 @@ assumes an answer to a blocked question.
 | Browser tests | 40 passed, 1 mobile-only test skipped on desktop | `npm run test:e2e` (Chromium desktop and Pixel 7), workers=2 |
 | Supabase Storage | Verified | Signed upload, download, signed URL and delete against the private `result-slips` bucket |
 | Database | Local PostgreSQL 17 for development and tests | Supabase PostgreSQL password was not supplied |
-| Student portal | Phase 2A delivered | Admin switch, linked student accounts and read-only `/my/progress`; corrections remain blocked |
+| Student portal | Delivered | Admin switch, linked student accounts, own `/my/progress` and DC-018 returned-result correction |
 | Deployment | Not executed | BLK-06 |
 
 ---
@@ -874,20 +874,17 @@ audit log, account administration, notifications inbox, exam links, health check
 ### 6.3.6 Blocked requirements
 
 **REQ-042 — Student portal enablement**
-- Status: Partially delivered (Phase 2A + self-submission) | Blocker: BLK-01 applies to
-  correction only
+- Status: Delivered (Phase 2A, DC-012 self-submission and DC-018 correction)
 - Description: Read-only progress, notifications, self-submission and correction/resubmission
   for students. Phase 2A (DC-006) is implemented: an administrator enables or disables
   student sign-in, creates one linked account per student, and the student reads only their
   own progress in `/my/progress`. Self-submission is delivered under REQ-046 and DC-012.
-  Correction/resubmission (SCR-018) remains blocked until the owner approves it and a
-  security review of the correction path is recorded.
+  DC-018 approves correction/resubmission (SCR-018) using existing student sign-in.
 - Delivered on 2026-11-09: admin switch (audited), linked student accounts with forced
   password change, sign-in and session gating, own-record progress page, staff-route guards.
 - Delivered on 2026-11-10: own submission page, ownership from the session, submission
   feature flag, audit and verification-queue integration (DC-012).
-- What is still needed for the correction sub-scope: approval, MFA decision, ownership
-  checks review of the correction path, communication plan.
+- DC-018 records the sign-in decision, security design review and rollout communication plan.
 - Acceptance criteria:
   - AC-R042-01: A student can read only their own record. Verified.
   - AC-R042-02: A student cannot read another student's slip by URL manipulation. Verified by
@@ -1228,11 +1225,11 @@ blocking the workflow; `Phase 2` features are designed but blocked.
 
 **FEAT-027 — Student portal**
 - Type: Phase 2. Roles: Student. Requirements: REQ-042, REQ-006. Priority: Phase 2A and
-  self-submission delivered; correction blocked by BLK-01.
+  self-submission and correction delivered under DC-012 and DC-018.
   Depends: FEAT-001, FEAT-002, FEAT-014, FEAT-016, FEAT-017, FEAT-018, FEAT-023.
 - Purpose: read-only progress, self-submission and correction for the student themself.
 - Capabilities: own progress; own timeline; own attempt grid; own notifications; submit an
-  own attempt; correct and resubmit a returned attempt (blocked); no verification, no other
+  own attempt; correct and resubmit a returned attempt; no verification, no other
   student's data.
 - Rules: BR-049, BR-059, BR-060.
 - Acceptance criteria: ownership is enforced in the service; staff access is unchanged;
@@ -1933,7 +1930,7 @@ section 6.6; the screen contract is in 6.11; the action contract is in 6.13.
 - Acceptance: revision contains the old values; the previous slip is retained; the record
   re-enters the queue.
 
-### FLOW-010 — Student corrects and resubmits (Phase 2, blocked)
+### FLOW-010 — Student corrects and resubmits (Phase 2B)
 - Actor: Student.
 - Preconditions: student portal enabled; the record belongs to the student and is returned.
 - Trigger: notification or returned item.
@@ -2192,6 +2189,7 @@ Legend: `A` Administrator, `S` Staff, `T` Student (Phase 2), `+` authenticated,
 | `/settings/accounts` | SCR-014 | A | `(app)` | No | Account management |
 | `/settings/profile` | SCR-016 | + | `(app)` | No | Own account |
 | `/audit` | SCR-015 | A | `(app)` | No | Audit log |
+| `/deleted-submissions` | SCR-023 | A | `(app)` | No | Deleted submission history and restore |
 | `/my/progress` | SCR-017 | T (flag) | `(app)` | No | Student progress |
 | `/my/results/new` | SCR-021 | T (flag) | `(app)` | No | Student self-submission |
 | `/my/results/[attemptId]/correct` | SCR-018 | T (flag) | `(app)` | No | Student correction |
@@ -2719,6 +2717,7 @@ No emoji is used as an icon anywhere. Icon-only controls always carry an accessi
 | SCR-019 | Forbidden | `/forbidden` | authenticated | FEAT-002 | FLOW-018 | root |
 | SCR-020 | Not found | unmatched | any | - | FLOW-018 | root |
 | SCR-022 | Student sign-in | `/student/sign-in` | anonymous (student accounts) | FEAT-001, FEAT-027 | FLOW-023 | `(auth)` |
+| SCR-023 | Deleted submissions | `/deleted-submissions` | A | REQ-047 | DC-019 | `(app)` |
 
 Every screen has a single primary purpose. Entry and exit points are specified per
 screen below. There are no modal-only workflows that cannot be recovered from a direct
@@ -3576,6 +3575,7 @@ an administrator role and a reason.
 | ACT-034 | Open previous slip | Signs a 60-second URL for the archived object |
 | ACT-033 | Reload after conflict | Refetches the record and latest version |
 | ACT-025 | Open student profile | Opens SCR-005 |
+| ACT-041 | Delete submission | Admin only; opens confirmation with a required reason. Moves the record to SCR-023 and writes audit. |
 
 **H. Screen states**
 - Loading: header skeleton, viewer skeleton, panel placeholder.
@@ -4424,7 +4424,7 @@ full history when exceeded.
 - AC-S017-03: A direct request for another student's attempt returns 404.
 - AC-S017-04: The flag off state is a 404, not a redirect that confirms the route.
 
-### SCR-018 — Student correction (Phase 2, blocked)
+### SCR-018 — Student correction (Phase 2B)
 
 **A. Screen identity**
 - Route: `/my/results/[attemptId]/correct`.
@@ -4434,7 +4434,7 @@ full history when exceeded.
 - Required permissions: ownership and status `Returned`.
 - Entry points: SCR-017 returned panel, notification.
 - Exit points: SCR-017 with a success notice.
-- Parent layout: `(student)`.
+- Parent layout: `(app)`.
 
 **B. Page layout**
 1. Page header: "Correct and resubmit".
@@ -4489,7 +4489,7 @@ The correction note is optional but recommended.
 **H. Screen states**
 - Loaded: prefilled form.
 - Not owned: 404.
-- Not returned: 409 with an explanation and a link back.
+- Not returned: show an explanation and a link back; a resubmit action against that result returns `INVALID_TRANSITION`.
 - Validation error: inline and summary.
 - Upload error: beside the dropzone; submit disabled.
 - Submitting: controls disabled.
@@ -4790,6 +4790,10 @@ keyboard reachable and have visible focus.
 
 ---
 
+### SCR-023 — Deleted submissions
+
+The administration navigation opens `/deleted-submissions`. Render a paginated table with student and exam details, original verification status, deleting administrator, Bangkok timestamp and deletion reason. Include private Result Slip access and a link to SCR-015 filtered to the attempt's audit trail. ACT-042 opens a Restore confirmation and returns the administrator to the original result after success. Show an inline error for stale versions or an occupied attempt identity. Staff and students cannot open the screen or perform these operations. Use the defined loading, empty and error states and a keyboard-scrollable table region.
+
 ## 6.12 FORM AND FIELD SPECIFICATION
 
 All forms post to Server Actions, are parsed from `FormData` into a plain object, and are
@@ -4954,7 +4958,7 @@ Cross-field: uniqueness excludes the current attempt. A slip must exist after th
 Changing category, subject or attempt may collide with another record and must be
 reported as a conflict.
 
-### FORM-007 — Student correction and resubmission (Phase 2, blocked)
+### FORM-007 — Student correction and resubmission (Phase 2B)
 
 Same fields as FORM-006, except:
 
@@ -5097,7 +5101,7 @@ server-side unique constraint or version check.
 | ACT-007 | SCR-006 submit | Staff or admin; active student with an assigned category | FORM-004 | Validate, verify quarantine object, move to final path, insert attempt, slip and audit in one transaction | API-006. Success: redirect to profile. Duplicate: conflict with field mapping. Upload expired: re-upload message |
 | ACT-008 | SCR-006, 008, 018 file selection | Staff or admin; or student for own record | File | Check type and size client-side, request signed URL, upload to `quarantine/{actor}/{uuid}`, inspect on finalise | API-007 then finalisation inside API-006/012. Invalid object deleted. Signed TTL 5 minutes, single path |
 | ACT-016 | SCR-005, 008, 063 | Record read access | Attempt id | Authorise, sign a 60-second URL, redirect | API-019. 401/403/404 as applicable. No URL stored or logged |
-| ACT-034 | SCR-008 revision list | Staff or admin | Slip id | Authorise, sign a 60-second URL | API-019 with revision. Archived objects remain private |
+| ACT-034 | SCR-008 and SCR-018 revision lists | Staff, admin or student owner of the returned result | Attempt id and revision id | Authorise, sign a 60-second URL | API-019 with revision. Archived objects remain private |
 | ACT-040 | SCR-021 submit | Student; both flags on; own linked active student; assigned category | FORM-011 | Validate the own schema, derive the student from the session, verify the quarantine slip, insert the attempt, slip and audit in one transaction | API-006 with a student actor. Never reads a submitted student number. Duplicate: conflict. Flag off: 404. No self-verification |
 
 ### 6.13.4 Verification and correction
@@ -5108,7 +5112,7 @@ server-side unique constraint or version check.
 | ACT-010 | SCR-008 return | Staff or admin; status awaiting; reason present; version matches | FORM-005 | Update to `returned`, store reason, create notification, audit | API-010. Missing reason: validation. Stale: conflict. One notification per successful return |
 | ACT-011 | SCR-008 reopen | Administrator; status verified; reason present; version matches | FORM-005 | Archive revision, reset document fields, set awaiting, audit | API-011. Staff: 403. Stale: conflict. Repeat click blocked |
 | ACT-012 | SCR-008 correction dialog | Staff or admin; status returned; version matches | FORM-006 | Validate, archive revision and slip, update, set awaiting, audit | API-012. Duplicate combination excludes self. Missing slip: validation |
-| ACT-013 | SCR-018 resubmit | Student; flag on; owns record; status returned; version matches | FORM-007 | Same as ACT-012 with ownership enforcement | API-012. Out-of-scope: 404. Flag off: 404. Blocked in Phase 1 |
+| ACT-013 | SCR-018 resubmit | Signed-in linked student; portal enabled; owns record; status returned; version matches | FORM-007 | Same as ACT-012 with ownership enforcement | API-012. Out-of-scope: 404. Portal off: student sign-in and session access disabled. |
 
 ### 6.13.5 Reporting
 
@@ -5262,7 +5266,8 @@ therefore show 100% lifetime progress but less than 100% in-window progress.
 | BR-057 | Quarantine objects older than 24 hours and not referenced by a slip row are deleted by the cleanup job. | Daily cron; delete in batches; log counts only. | A referenced object is never deleted. | REQ-005 |
 | BR-058 | A signed upload URL is valid for 5 minutes, targets one quarantine path and does not allow overwriting. | Server creates the path with the actor id and a random UUID; finalisation verifies ownership and existence. | An expired upload is retried with a new URL. | REQ-005 |
 | BR-059 | A student may create an attempt only for the active student linked to their own account, and only while `feature.student_submission` is enabled. | The service derives the student from `users.student_id` and ignores any submitted student number; the page and upload route check the same flag. | A missing link, archived student, wrong role or flag off returns 403/404 without creating anything. | REQ-046 |
-| BR-060 | A student-created attempt is always `Awaiting verification` and cannot be verified, returned, reopened or corrected by the student. | The insert hard-codes the initial status; the verify, return, reopen and correction actions remain restricted to staff or administrators. | Only a staff or administrator decision changes the status. | REQ-046 |
+| BR-060 | A student-created attempt starts at `Awaiting verification`. Students cannot verify, return or reopen an attempt. | The insert hard-codes the initial status. Under DC-018 the owning student can resubmit a returned attempt to `Awaiting verification`. | Only staff and administrators record a verification decision. | REQ-046 |
+| BR-062 | Only administrators may delete or restore submissions. Deleted submissions retain evidence and prior status. | Check expected version and write the mutation and audit entry together. Filter out deleted rows from operational reads. | Restoring an occupied active identity fails without a mutation. | REQ-047 |
 
 #### BR-011 attempt suggestion
 
@@ -5303,7 +5308,7 @@ change yields `INVALID_TRANSITION`, an unchanged status yields `STALE_VERSION`.
 | BR-028 | Student numbers and emails are unique, compared case-insensitively. | Use `citext` columns or `lower()` unique indexes; check before insert and rely on the index. | The current record is excluded from the edit uniqueness check. | REQ-001 |
 | BR-029 | Emails are trimmed and lowercased before validation, storage and comparison. | Normalise at the schema boundary. | Display uses the stored lowercase value. | REQ-001 |
 | BR-030 | Students are archived, not deleted. Archived students are excluded from active lists and dashboard counts but remain readable. | Set `status='archived'` and `archived_at`; restore clears both. | No reactivation of a hard-deleted record exists because hard delete does not exist. | REQ-001, REQ-029 |
-| BR-031 | Hard delete is forbidden for students, attempts, slips, revisions and audit rows. | No user-facing delete action; database permissions and an append-only trigger protect audit. | Quarantine cleanup deletes only unreferenced temporary objects. | REQ-029 |
+| BR-031 | Hard delete is forbidden for students, attempts, slips, revisions and audit rows. | DC-019 permits administrators to soft-delete submissions. Database permissions and an append-only trigger protect audit. | Quarantine cleanup deletes only unreferenced temporary objects. | REQ-029, REQ-047 |
 | BR-032 | The permission matrix in section 6.5 is authoritative. Every server action re-checks role and ownership. | Policy module; deny by default. | Hiding a control is never sufficient. | REQ-014 |
 | BR-033 | An administrator cannot deactivate or demote their own account, and the last active administrator cannot be removed. | Count active administrators inside the transaction; reject self-targeted removal. | Another administrator may reset the owner's password. | REQ-024 |
 | BR-034 | Passwords are 12-128 characters, must not equal the email or name, and are hashed with Argon2id (memory 19,456 KiB, time cost 2, parallelism 1). | Validate length and equality; hash with the approved parameters; never store or log plaintext. | No composition rules are imposed beyond length. | REQ-018 |
@@ -5982,6 +5987,9 @@ Rules:
 - Input: `{ fileName: string; mimeType: string; sizeBytes: number }`.
 - Authorization: `requireRole("staff","admin")`, or a student for their own submission or
   correction when the portal and the relevant feature flag are enabled.
+- For student correction, `POST /api/slips/upload-url?attemptId=<uuid>` checks that the
+  linked student owns the returned attempt before issuing a signed upload URL. The portal
+  switch gates correction independently of the self-submission switch (DC-018).
 - Processing: validate the declared type and size; generate `quarantine/{actorId}/{uuid}`;
   create a Supabase signed upload URL for that exact path; sign an opaque `uploadKey`
   containing actor, path, original name, MIME, size, issue time and nonce.
@@ -6049,9 +6057,10 @@ Rules:
 ### 6.16.13 API-012 — resubmitAttemptAction
 
 - Input: `resubmitAttemptSchema`: `attemptId`, `version`, `categoryCode`, `subjectId`,
-  `examDate`, `attemptNo`, `result`, `score?`, `correctionNote`, optional replacement
+  `examDate`, `attemptNo`, `result`, `score?`, `correctionNote` (optional for a student), optional replacement
   `{ uploadPath, uploadFilename, uploadMimeType, uploadSize }` from the signed upload flow.
-- Authorization: staff or administrator only. Student correction remains blocked.
+- Authorization: staff or administrator, or a signed-in student whose active linked record owns
+  the attempt and whose student portal access is enabled (DC-018).
 - Preconditions: status `returned`; a slip will exist after the change; uniqueness
   excluding the current attempt.
 - Processing: validate; inspect and move a replacement object if provided; in one
@@ -6138,6 +6147,8 @@ Rules:
 - Query: `revision` optional (`current` by default, or a slip id).
 - Authentication and authorization: session; load the attempt and its student; staff and
   administrators may read any, a student only their own.
+- On SCR-018, the signed-link action accepts a revision id only for the student's own
+  returned attempt and checks the revision and slip belong to that attempt (DC-018).
 - Processing: select the slip row; create a Supabase signed URL for the private object
   with a 60-second TTL; respond `302` with `Location` and `Cache-Control: no-store`.
 - Errors: `401`, `403`, `404` (unknown or out of scope), `410` for a missing object,
@@ -6270,6 +6281,13 @@ across users. `revalidatePath` is used for the client router cache and does not 
 shared cache.
 
 ---
+
+### 6.16.31 API-028 and API-029 — Delete and restore submission
+
+- Server Actions. Admin only. Both accept `attemptId` and current `version`. Delete also requires a trimmed `reason` of 1–1000 characters.
+- Delete sets deletion metadata; restore clears it without changing the original verification status. Both increment the version and append the audit event in the transaction.
+- Stale versions, invalid states and identity collisions return typed errors. The client reloads the corresponding dynamic page after success.
+- No database row or storage object is physically removed.
 
 ## 6.17 SYSTEM ARCHITECTURE
 
@@ -6911,8 +6929,8 @@ actively prevented for every route, including sign-in.
 
 ## 7. IMPLEMENTATION TASKS
 
-Tasks are ordered by dependency. All tasks are `Pending` except TASK-032, which is
-`Blocked` by BLK-01. A task may start only when every dependency is `Done`. Each task
+Tasks are ordered by dependency. See each task for its current status. A task may start
+only when every dependency is `Done`. Each task
 follows the template in section 7.1 and uses the acceptance and test IDs defined here.
 
 ### 7.1 Task template
@@ -8622,11 +8640,11 @@ trial is never modified, and every unlisted path is proposed.
   - [ ] Queue and audit update.
   - [ ] Walkthrough entry appended.
 
-### TASK-032 — Student portal and correction (Phase 2A delivered, Phase 2B blocked)
+### TASK-032 — Student portal and correction
 
-- STATUS: In Progress | PRIORITY: High | MODULE: students
-- BLOCKER (Phase 2B only): BLK-01. The owner approved the read-only portal on 2026-11-09
-  (DC-006); correction/resubmission still needs approval and a security review.
+- STATUS: Done | PRIORITY: High | MODULE: students
+- Phase 2B is approved under DC-018. Existing student sign-in and the student portal toggle gate
+  correction independently of the new-submission switch. Ownership and replacement were verified.
 - DELIVERED (Phase 2A): administrator switch, linked student accounts with forced password
   change, sign-in and session gating, read-only own progress page, staff-route guards.
 - OBJECTIVE: Implement SCR-017 and SCR-018 behind a server-side flag: read-only own
@@ -8654,21 +8672,22 @@ trial is never modified, and every unlisted path is proposed.
 - DATA & INTEGRATION: students, attempts, slips, notifications.
 - RULES: BR-049, BR-032, BR-053, BR-054.
 - UI/UX: SCR-017 and SCR-018; read-only except returned corrections; no analytics.
-- ERRORS: flag off 404; not owned 404; not returned 409; disabled account 401.
+- ERRORS: portal off or disabled account blocks student session access; not owned is 404;
+  not returned shows a conflict state and resubmission returns `INVALID_TRANSITION`.
 - SECURITY: ownership in the service; no self-verification; no other student data in any
   response or cache.
 - ACCEPTANCE CRITERIA (for enablement):
   - AC-032-01: A student reads only their own progress. Pass (Phase 2A).
-  - AC-032-02: A student corrects only their own returned record. Pending (Phase 2B).
+  - AC-032-02: A student corrects only their own returned record. Pass (Phase 2B).
   - AC-032-03: A student cannot verify, export or read another student. Pass (Phase 2A).
-  - AC-032-04: The flag off state is 404. Pass at the page; the guard also removes access.
-  - AC-032-05: Staff access is unchanged. Pass (Phase 2A).
+  - AC-032-04: The portal switch off blocks student access and the correction service hides the record. Pass.
+  - AC-032-05: Staff access is unchanged. Pass, including the staff replacement flow.
 - TEST CASES:
   - TEST-032-01 — Pre: student A and B. Data: B's attempt id. Steps: request as A.
     Expected: 404.
   - TEST-032-02 — Pre: student A with a returned record. Data: corrected values. Steps:
     resubmit. Expected: awaiting and audited as A.
-  - TEST-032-03 — Pre: flag off. Data: none. Steps: open `/my/progress`. Expected: 404.
+  - TEST-032-03 — Pre: portal off. Steps: request a student's correction. Expected: student session access is blocked and the service returns `not_found`.
   - TEST-032-04 — Pre: student session. Data: a verify action call. Steps: call.
     Expected: `FORBIDDEN`.
 - TEST TYPE: Integration and Playwright after enablement.
@@ -8677,10 +8696,10 @@ trial is never modified, and every unlisted path is proposed.
   2. Run the ownership integration tests.
   3. Run the student portal E2E.
 - DEFINITION OF DONE:
-  - [ ] Approval and security review recorded.
-  - [ ] Ownership tests pass.
-  - [ ] Flag off is 404.
-  - [ ] Walkthrough entry appended.
+  - [x] Approval and security review recorded.
+  - [x] Ownership tests pass.
+  - [x] Portal off blocks student access.
+  - [x] Walkthrough entry appended.
 
 ### TASK-033 — Notifications inbox and outbox
 
@@ -9597,8 +9616,8 @@ trial is never modified, and every unlisted path is proposed.
   plan, then synchronise the documents.
 - BUSINESS VALUE: The project is not done until the whole system is verified together.
 - RELATED: all requirements, features, screens, flows, rules, entities and APIs.
-- DEPENDENCIES: every Phase 1 task is `Done`; TASK-032 remains `Blocked` and is excluded
-  from the release.
+- DEPENDENCIES: every Phase 1 task is `Done`. TASK-032 was outside the Phase 1 release and
+  has its own Phase 2 verification.
 - PRECONDITIONS: All Phase 1 tasks are complete and the test environment is stable.
 - SCOPE: Run the final regression in section 10, re-check every acceptance criterion,
   confirm traceability, update task statuses and append the final walkthrough entry.
@@ -9702,6 +9721,16 @@ trial is never modified, and every unlisted path is proposed.
   - [x] Blueprint, change log and walkthrough updated.
 
 ---
+
+### TASK-052 — Soft-delete and restore submissions
+
+- STATUS: Done | PRIORITY: High | MODULE: attempts
+- DEPENDENCIES: TASK-008, TASK-014, TASK-027, TASK-031, TASK-032.
+- RELATED: REQ-047, BR-031, BR-062, SCR-008, SCR-023, ACT-041, ACT-042, API-028, API-029.
+- SCOPE: Admin-only delete confirmation and reason, deleted submissions listing and restoration, audit and exclusion from operational reads and calculations.
+- ACCEPTANCE: AC-052-01 Admin-only delete and restore with validation, optimistic concurrency and transactional audit; AC-052-02 deleted submissions are excluded from normal lists, calculations, and exports; AC-052-03 private slips and revisions are retained and visible to admins; AC-052-04 restoration returns the original state or reports an identity conflict without mutating data.
+- TESTS: TEST-052-01 role, validation, version and audit; TEST-052-02 active query/statistics/report exclusion; TEST-052-03 retained evidence and restore, including an occupied attempt number; TEST-052-04 browser confirmation and restore.
+- VERIFICATION: AC-052-01 through AC-052-04 passed in integration and Playwright, recorded in `walkthrough.md`. Migration applied only to the dedicated test database.
 
 ## 8. TESTING STRATEGY
 
@@ -9963,7 +9992,7 @@ if the layout regresses at that width.
 
 ### 10.1 Preconditions
 
-- Every Phase 1 task is `Done`; TASK-032 is `Blocked` and excluded.
+- Every Phase 1 task is `Done`; TASK-032 is verified separately for Phase 2.
 - The test database and storage are isolated from production.
 - A clean checkout installs with a frozen lockfile.
 - The test data set includes at least two months, multiple categories, overdue and
@@ -9993,7 +10022,7 @@ A failure in any command blocks the release. Old results are never reused.
 | Students | TASK-017 to TASK-021 | List, profile, grid, create, edit, archive and restore re-tested |
 | Results | TASK-022 to TASK-025 | Upload, create, page and records re-tested |
 | Verification | TASK-026 to TASK-030 | Queue, detail, approve, return and reopen re-tested |
-| Corrections | TASK-031, TASK-032 | Staff correction re-tested; student portal remains blocked |
+| Corrections | TASK-031, TASK-032 | Staff and student correction must pass their respective regression tests |
 | Reporting | TASK-033 to TASK-036 | Inbox, dashboard, CSV and compliance re-tested |
 | Administration | TASK-037 to TASK-040 | Accounts, audit, catalogue, links and profile re-tested |
 | Quality and operations | TASK-041 to TASK-049 | Error states, E2E suites, performance, health and deployment re-tested |
@@ -10061,7 +10090,7 @@ A failure in any command blocks the release. Old results are never reused.
 - No unresolved blocker affects Phase 1.
 - `walkthrough.md` contains a truthful final entry.
 - Task statuses are updated and the change log records any deviation.
-- TASK-032 remains `Blocked` and is explicitly excluded from the release.
+- TASK-032 is verified separately for Phase 2.
 
 ---
 
@@ -10114,7 +10143,7 @@ Blocked requirements are marked and have no Phase 1 implementation task.
 | REQ-039 | FEAT-003 | FLOW-015 | SCR-014 | ENT-001 | API-013 | TASK-037 | TEST-037-02 |
 | REQ-040 | FEAT-008 | FLOW-006 | SCR-006 | ENT-007 | API-006 | TASK-024 | TEST-024-02 |
 | REQ-041 | none (single tenant) | none | none | none | none | TASK-003, 049 | Deployment review |
-| REQ-042 | FEAT-027 | FLOW-010, FLOW-022 | SCR-017, 018, 021 | ENT-002, 007 | API-006, 012, 026, 027 | TASK-032 (Phase 2A done; correction blocked), TASK-051 | DC-006, DC-012; BLK-01 for correction only |
+| REQ-042 | FEAT-027 | FLOW-010, FLOW-022 | SCR-017, 018, 021 | ENT-002, 007 | API-006, 007, 012, 019, 026, 027 | TASK-032, TASK-051 | DC-006, DC-012, DC-018 |
 | REQ-043 | FEAT-023 | FLOW-020 | SCR-013 | ENT-011 | none | none (Blocked) | BLK-02 |
 | REQ-044 | none | none | SCR-005, 010 notes | none | none | none (Blocked) | BLK-03 |
 | REQ-045 | none | none | none | none | none | none (Blocked) | BLK-04 |
@@ -10379,6 +10408,37 @@ The document version increases with each accepted change.
 - Affected tasks: TASK-027, TASK-031
 - Approval status: Approved by the product owner on 2026-12-18. Student correction and deletion are out of scope.
 
+### DC-018 — Student correction scope
+
+- Date and time: 2026-12-18 13:34 (Asia/Bangkok)
+- Changed sections: REQ-042, TASK-032, BLK-01, OQ-20
+- Previous design: Staff and administrators could correct returned results. Student correction remained a proposed workflow.
+- Requested design: A signed-in student may correct their own returned result, including changing its assigned Exam Type, Subject and Attempt Number or replacing its attachment. Resubmission returns the same record to verification and preserves its revision history.
+- Reason: Students should be able to address the reviewer's requested corrections themselves.
+- Affected requirements: REQ-042, REQ-006, REQ-037
+- Affected screens: SCR-017, SCR-018
+- Affected APIs: API-007, API-012, API-019
+- Affected tasks: TASK-032
+- Approval status: The requester explicitly confirmed the correction scope and existing student sign-in on 2026-12-18. No additional MFA is required for this workflow.
+- Security design review: The correction page and action derive the owner from the authenticated session and scope the attempt query to that ID before reading details or processing a replacement. Reject archived and unlinked students, and protect mutations with the returned status and optimistic version. The signed upload request for correction must reference an owned returned attempt and finalization must validate the actor's quarantine path. Reuse authorized private slip downloads with ownership checks for revision files. Scope checks apply regardless of submitted form values.
+- Route behaviour: The portal toggle uses the existing sign-in and session gate. An owned attempt whose status has changed displays an explanation and a link to My progress; the resubmit action rejects the transition.
+- Rollout communication plan: Before enabling student correction, training staff brief students that the correction link appears under My progress on returned results, explain how to read the review note and resubmit, and direct sign-in or upload issues to the training office. Use the in-app return notification for the correction link.
+
+### DC-019 — Soft-delete and restore exam submissions
+
+- Date and time: 2026-12-18 13:59 (Asia/Bangkok)
+- Changed sections: DD-08, BR-031, SCR-008, ENT-007, and the contracts below.
+- Previous design: Attempts and evidence were retained and there was no submission delete action. OQ-19 proposed discussing hard deletion.
+- New design: **REQ-047 / BR-062** administrators can soft-delete a submission in any verification status, including verified, and restore it. The attempt, slips, revisions and earlier audit events are retained. A deleted attempt is invisible to operational lists, student progress, attempt numbering, verification, statistics, reports and non-admin slip reads. Only active attempts occupy their identity key; restoration fails without a write if another active attempt uses that identity. Restore reinstates the original status and increments the version. Verification actions cannot change a deleted attempt.
+- Screen specification: **SCR-008 / ACT-041** shows Delete submission only to admins and opens a Radix confirmation with a required reason and cancel action. **SCR-023 / ACT-042** is the admin-only `/deleted-submissions` list with exam details, original status, deleted by, Bangkok timestamp, reason, private attachment access, audit context and a Restore confirmation. The list is paginated and uses the existing table, empty, loading and error patterns. No automatic purge.
+- Data and actions: **ENT-007** gains nullable deletion timestamp, actor and reason. **API-028** accepts attempt ID, expected version and trimmed reason (1–1000 characters). **API-029** accepts attempt ID and expected version. Both require admin, perform a conditional update and write `attempt.deleted` or `attempt.restored` in the same transaction. The audit entry records the old and new deletion state, version, actor and reason; signed URLs and attachment bytes are excluded. Restore clears the active deletion fields while the audit trail retains prior deletion details.
+- Reason: Allow incorrect submissions to be removed from operations with an audit trail and recovery path.
+- Affected requirements: REQ-003, REQ-004, REQ-005, REQ-007, REQ-029, REQ-047
+- Affected screens: SCR-008, SCR-023, operational lists, progress, dashboard, reports and audit.
+- Affected APIs: API-019, API-028, API-029, operational queries and reports.
+- Affected tasks: TASK-052. Rollout requires a database backup before replacing the identity constraint and applying the generated migration to a shared environment.
+- Approval status: Approved by the requester on 2026-12-18. This replaces the hard-delete request.
+
 ### Change template
 
 ```md
@@ -10426,7 +10486,7 @@ The following checks were performed against the written file, not against an int
 | 18 | Every task has test cases | Pass | 185 task-level test cases, at least three per task |
 | 19 | Critical flows have Playwright tests | Pass | 34 browser tests across nine specs, mapped to flows |
 | 20 | Task dependencies are ordered correctly | Pass | Foundation, schema, auth, students, results, verification, corrections, reporting, admin, quality |
-| 21 | No circular dependencies | Pass | Checked through the dependency list; TASK-032 is blocked, not circular |
+| 21 | No circular dependencies | Pass | Checked through the dependency list |
 | 22 | Field, role, status and screen names are consistent | Pass | Stable IDs and a single vocabulary are used throughout |
 | 23 | No contradictions between sections | Pass with noted limits | Retention, dark theme, email and the student portal are explicitly proposed or blocked, not presented as approved |
 | 24 | Important assumptions are recorded | Pass | A-01 to A-12 and OQ-01 to OQ-18 |
@@ -10448,7 +10508,7 @@ Known limitations of this baseline:
 
 | ID | Question | Impact if unresolved | Default used in this document | Needed by |
 | --- | --- | --- | --- | --- |
-| OQ-01 | Is student portal access approved, and when? | SCR-017, SCR-018 and TASK-032 stay blocked | Portal disabled and hidden | Before TASK-032 |
+| OQ-01 | Resolved: DC-006 approved student portal access; DC-018 approved student correction. | Resolved | The student portal toggle controls access. | Before TASK-032 |
 | OQ-02 | Which email provider and sender identity will be used? | Email notices stay disabled | In-app only; email status `not_configured` | Before enabling email |
 | OQ-03 | What is the MER completion-window rule? | MER cannot be classified for compliance | No deadline; "rule pending" | Before compliance release |
 | OQ-04 | What are the retake limits, result validity and credit rules? | No automated enforcement; manual only | No cap; attempts 1-99; no validity calculation | Before any enforcement |
@@ -10466,7 +10526,8 @@ Known limitations of this baseline:
 | OQ-16 | Are absent or void attempts recorded? | Result enum may need more values | Pass and Fail only | Before TASK-023 |
 | OQ-17 | Is bulk student import required for onboarding? | Manual entry workload | Deferred; not in Phase 1 | Before first intake |
 | OQ-18 | How are initial passwords distributed to account holders? | Operational security | Administrator shares out of band; forced change | Before TASK-037 |
-| OQ-19 | The requester confirmed permanent deletion of a submission and its attachments by an administrator. Does the exception to DD-08 and BR-031 apply only to awaiting-verification and returned submissions, or also to verified results that count toward progress and reports? | The eligible statuses determine which records and evidence administrators may permanently remove. | Keep BR-031 in force pending the scope decision. Preserve the append-only audit log. | Before specifying the administrator deletion action |
+| OQ-19 | Resolved by DC-019: use admin-only soft delete and restore for submissions in all verification statuses. | Resolved | Retain submission, private attachments and append-only audit. | TASK-052 |
+| OQ-20 | Resolved in DC-018 on 2026-12-18: use existing student sign-in for correction. | Resolved | Existing sign-in | Before TASK-032 Phase 2B implementation |
 
 ### 14.2 Assumptions
 
@@ -10486,7 +10547,7 @@ Any change to an assumption requires a change-log entry and a review of dependen
 
 | Blocker | Description | Affected | What unblocks it |
 | --- | --- | --- | --- |
-| BLK-01 | Student correction not approved; the read-only portal (DC-006) and self-submission (DC-012) are implemented | REQ-042, FEAT-027, SCR-018, TASK-032 | Owner approval for student correction and a recorded security review |
+| BLK-01 | Resolved for implementation by the sign-in decision and security design review in DC-018 | REQ-042, FEAT-027, SCR-018, TASK-032 | Verify the ownership controls in TASK-032 before marking Done |
 | BLK-02 | Email delivery not selected | REQ-043, FEAT-023 email channel | Provider, sender identity, templates and consent |
 | BLK-03 | MER window, retake limits and validity unconfirmed | REQ-044, BR-006, BR-047 | Written rules from the standards owner |
 | BLK-04 | Data residency and SharePoint decision pending | REQ-045, DD-03, TASK-049 | Owner and IT decision with a migration plan |

@@ -1,10 +1,18 @@
 import { and, count, eq } from "drizzle-orm";
 import { afterAll, beforeEach, describe, expect, it } from "vitest";
 
-import { attemptRevisions, auditLog, examAttempts, notifications } from "@/db/schema";
+import {
+  attemptRevisions,
+  auditLog,
+  examAttempts,
+  notifications,
+  systemSettings,
+} from "@/db/schema";
 import { db } from "@/lib/db";
 import {
   approveAttempt,
+  canUploadCorrectionSlip,
+  getOwnCorrection,
   reopenAttempt,
   resubmitAttempt,
   returnAttempt,
@@ -13,10 +21,12 @@ import { closeDatabase, resetDatabase } from "@/test/db";
 import {
   createAttemptFixture,
   createStudentFixture,
+  createStudentUserFixture,
   createUserFixture,
   seedLookups,
   subjectId,
 } from "@/test/fixtures";
+import { STUDENT_PORTAL_SETTING_KEY } from "@/modules/student-portal/portal-settings";
 
 beforeEach(async () => {
   await resetDatabase();
@@ -40,6 +50,71 @@ async function pendingAttempt(options?: { withSlip?: boolean; version?: number }
 }
 
 describe("verification workflow integration", () => {
+  it("lets only the linked student resubmit their returned attempt and audits the student", async () => {
+    await db.insert(systemSettings).values({ key: STUDENT_PORTAL_SETTING_KEY, value: true });
+    const student = await createStudentFixture(["CPL(A)", "MER"]);
+    const other = await createStudentFixture(["CPL(A)"]);
+    const owner = await createStudentUserFixture(student.id);
+    const otherUser = await createStudentUserFixture(other.id);
+    const attempt = await createAttemptFixture({
+      studentId: student.id,
+      subjectId: await subjectId("010"),
+      status: "returned",
+      withSlip: true,
+    });
+    const newSubjectId = await subjectId("MER-01");
+    const input = {
+      attemptId: attempt.id,
+      version: 1,
+      categoryCode: "MER",
+      subjectId: newSubjectId,
+      examDate: "2026-10-20",
+      attemptNo: 2,
+      result: "pass" as const,
+      correctionNote: "",
+    };
+
+    await expect(getOwnCorrection(attempt.id, otherUser)).resolves.toEqual({ status: "not_found" });
+    await expect(canUploadCorrectionSlip(attempt.id, otherUser)).resolves.toBe(false);
+    await expect(resubmitAttempt(input, otherUser, "foreign-correction")).rejects.toMatchObject({
+      code: "NOT_FOUND",
+    });
+    await expect(getOwnCorrection(attempt.id, owner)).resolves.toMatchObject({
+      status: "returned",
+    });
+    await expect(canUploadCorrectionSlip(attempt.id, owner)).resolves.toBe(true);
+
+    await resubmitAttempt(input, owner, "own-correction");
+    const [saved] = await db.select().from(examAttempts).where(eq(examAttempts.id, attempt.id));
+    expect(saved).toMatchObject({
+      status: "awaiting_verification",
+      categoryCode: "MER",
+      subjectId: newSubjectId,
+      attemptNo: 2,
+      version: 2,
+    });
+    const [event] = await db
+      .select()
+      .from(auditLog)
+      .where(eq(auditLog.action, "attempt.resubmitted"));
+    expect(event).toMatchObject({ actorRole: "student", actorUserId: owner.id });
+    const [revision] = await db
+      .select()
+      .from(attemptRevisions)
+      .where(eq(attemptRevisions.attemptId, attempt.id));
+    expect(revision).toMatchObject({ previousSlipId: attempt.slipId, action: "resubmitted" });
+    await expect(getOwnCorrection(attempt.id, owner)).resolves.toEqual({ status: "not_returned" });
+    await expect(resubmitAttempt(input, owner, "already-resubmitted")).rejects.toMatchObject({
+      code: "INVALID_TRANSITION",
+    });
+
+    await db
+      .update(systemSettings)
+      .set({ value: false })
+      .where(eq(systemSettings.key, STUDENT_PORTAL_SETTING_KEY));
+    await expect(getOwnCorrection(attempt.id, owner)).resolves.toEqual({ status: "not_found" });
+  });
+
   it("blocks approval when no current slip exists", async () => {
     const { attempt } = await pendingAttempt({ withSlip: false });
     const staff = await createUserFixture("staff");

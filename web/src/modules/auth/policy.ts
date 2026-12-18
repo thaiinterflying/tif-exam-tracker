@@ -11,6 +11,7 @@ export type Permission =
   | "attempts:verify"
   | "attempts:reopen"
   | "attempts:correct"
+  | "attempts:manage-deleted"
   | "slips:read"
   | "slips:upload"
   | "slips:upload-own"
@@ -34,6 +35,7 @@ const permissionsByRole: Record<AppRole, readonly Permission[]> = {
     "attempts:verify",
     "attempts:reopen",
     "attempts:correct",
+    "attempts:manage-deleted",
     "slips:read",
     "slips:upload",
     "records:read",

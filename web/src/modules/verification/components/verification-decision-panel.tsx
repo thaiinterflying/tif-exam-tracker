@@ -1,6 +1,7 @@
 "use client";
 
 import { useActionState, useEffect, useRef, useState } from "react";
+import Link from "next/link";
 import { CheckCircle2, RotateCcw, Undo2 } from "lucide-react";
 
 import { Alert, AlertDescription } from "@/components/ui/alert";
@@ -43,12 +44,14 @@ type AttemptSummary = {
   score: number | null;
 };
 
-function useRefreshOnSuccess(state: FormState, attemptId: string): void {
+function useRefreshOnSuccess(state: FormState, attemptId: string, isStudent = false): void {
   useEffect(() => {
     if (state.status === "success") {
-      window.location.assign(`/verification/${attemptId}?updated=1`);
+      window.location.assign(
+        isStudent ? "/my/progress?resubmitted=1" : `/verification/${attemptId}?updated=1`,
+      );
     }
-  }, [state.status, attemptId]);
+  }, [state.status, attemptId, isStudent]);
 }
 
 function Feedback({ state }: { state: FormState }) {
@@ -209,13 +212,15 @@ function ReopenForm({ attempt }: { attempt: AttemptSummary }) {
   );
 }
 
-function ResubmitForm({
+export function ResubmitForm({
   attempt,
   correction,
+  isStudent = false,
 }: {
   attempt: AttemptSummary;
   correction: CorrectionOptions;
-}) {
+  isStudent?: boolean;
+}): React.JSX.Element {
   const [state, action, isPending] = useActionState(resubmitAttemptAction, idleFormState);
   const [categoryCode, setCategoryCode] = useState(correction.categoryCode);
   const [subjectId, setSubjectId] = useState(correction.subjectId);
@@ -225,14 +230,13 @@ function ResubmitForm({
   const fileInput = useRef<HTMLInputElement>(null);
   const subjects =
     correction.categories.find((category) => category.code === categoryCode)?.subjects ?? [];
-  useRefreshOnSuccess(state, attempt.id);
-
+  useRefreshOnSuccess(state, attempt.id, isStudent);
   async function replaceSlip(file: File): Promise<void> {
     setUpload(null);
     setUploadError(null);
     setProgress(0);
     try {
-      setUpload(await uploadResultSlip(file, setProgress));
+      setUpload(await uploadResultSlip(file, setProgress, isStudent ? attempt.id : undefined));
     } catch (error) {
       setUploadError(error instanceof Error ? error.message : "The upload could not be completed.");
       if (fileInput.current) fileInput.current.value = "";
@@ -388,12 +392,12 @@ function ResubmitForm({
       </div>
 
       <div className="grid gap-1.5">
-        <Label htmlFor="correction-note">Correction note</Label>
+        <Label htmlFor="correction-note">Correction note{isStudent ? " (optional)" : ""}</Label>
         <Textarea
           id="correction-note"
           name="correctionNote"
           rows={3}
-          required
+          required={!isStudent}
           maxLength={1000}
           aria-invalid={fieldError(state, "correctionNote") ? true : undefined}
           placeholder="Explain what was corrected. The previous values are kept in the revision history."
@@ -458,17 +462,30 @@ function ResubmitForm({
       </div>
       <Feedback state={state} />
 
-      <SubmitButton
-        pendingLabel="Resubmitting..."
-        disabled={
-          !subjectId ||
-          progress !== null ||
-          Boolean(uploadError) ||
-          (!correction.hasSlip && !upload)
+      <div
+        className={
+          isStudent
+            ? "sticky bottom-0 flex flex-wrap gap-2 border-t border-border bg-card py-3"
+            : undefined
         }
       >
-        Resubmit for verification
-      </SubmitButton>
+        <SubmitButton
+          pendingLabel="Resubmitting..."
+          disabled={
+            !subjectId ||
+            progress !== null ||
+            Boolean(uploadError) ||
+            (!correction.hasSlip && !upload)
+          }
+        >
+          Resubmit for verification
+        </SubmitButton>
+        {isStudent && (
+          <Button variant="outline" asChild>
+            <Link href="/my/progress">Cancel</Link>
+          </Button>
+        )}
+      </div>
     </form>
   );
 }

@@ -1,6 +1,7 @@
 import type { Metadata } from "next";
 import Link from "next/link";
 import { Search } from "lucide-react";
+import { z } from "zod";
 
 import { PageHeader } from "@/components/app/page-header";
 import { TableShell } from "@/components/app/table-shell";
@@ -26,6 +27,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
   const page = Math.max(1, Number(first(raw.page) ?? 1) || 1);
   const query = first(raw.q) ?? "";
   const entityType = first(raw.entityType) ?? "";
+  const entityId = z.string().uuid().safeParse(first(raw.entityId)).data;
   const action = first(raw.action) ?? "";
   const from = first(raw.from) ?? "";
   const to = first(raw.to) ?? "";
@@ -35,6 +37,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
     pageSize: 50,
     query,
     entityType: entityType || undefined,
+    entityId,
     action: action || undefined,
     from: from || undefined,
     to: to || undefined,
@@ -46,6 +49,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
     const params = new URLSearchParams();
     if (query) params.set("q", query);
     if (entityType) params.set("entityType", entityType);
+    if (entityId) params.set("entityId", entityId);
     if (action) params.set("action", action);
     if (from) params.set("from", from);
     if (to) params.set("to", to);
@@ -64,6 +68,7 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
         method="get"
         className="border-border bg-card grid gap-3 rounded-lg border p-4 md:grid-cols-2 xl:grid-cols-[minmax(0,1fr)_160px_180px_150px_150px_auto]"
       >
+        {entityId && <input type="hidden" name="entityId" value={entityId} />}
         <div className="grid gap-1.5">
           <Label htmlFor="audit-q">Search summary</Label>
           <div className="relative">
@@ -154,7 +159,16 @@ export default async function AuditPage({ searchParams }: { searchParams: Search
                       {row.entityId.length > 12 ? `${row.entityId.slice(0, 12)}…` : row.entityId}
                     </span>
                   </td>
-                  <td className="px-3 py-3 text-sm">{row.summary}</td>
+                  <td className="px-3 py-3 text-sm">
+                    {row.summary}
+                    {row.entityType === "exam_attempt" && (row.before || row.after) && (
+                      <details className="mt-1">
+                        <summary className="cursor-pointer text-primary">View changes</summary>
+                        {row.before && <div className="mt-2">Before<pre className="max-w-80 overflow-auto whitespace-pre-wrap">{JSON.stringify(row.before, null, 2)}</pre></div>}
+                        {row.after && <div className="mt-2">After<pre className="max-w-80 overflow-auto whitespace-pre-wrap">{JSON.stringify(row.after, null, 2)}</pre></div>}
+                      </details>
+                    )}
+                  </td>
                   <td className="text-muted-foreground px-3 py-3 font-mono text-xs">
                     {row.requestId.slice(0, 12)}…
                   </td>

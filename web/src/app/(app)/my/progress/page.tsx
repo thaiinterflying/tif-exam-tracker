@@ -36,6 +36,7 @@ export default async function MyProgressPage({ searchParams }: { searchParams: S
 
   const params = await searchParams;
   const submitted = params.submitted === "1";
+  const resubmitted = params.resubmitted === "1";
   const submissionEnabled = await isStudentSubmissionEnabled();
 
   if (!user.studentId) {
@@ -91,13 +92,15 @@ export default async function MyProgressPage({ searchParams }: { searchParams: S
         }
       />
 
-      {submitted ? (
+      {submitted || resubmitted ? (
         <div
           role="status"
           className="rounded-md border border-success-border bg-success-surface px-4 py-3 text-sm text-success"
         >
-          Result submitted for verification. It counts as progress only after the training office
-          approves it.
+          {resubmitted
+            ? "Corrected result submitted for verification."
+            : "Result submitted for verification."}{" "}
+          It counts as progress only after the training office approves it.
         </div>
       ) : null}
 
@@ -135,13 +138,12 @@ export default async function MyProgressPage({ searchParams }: { searchParams: S
                 {attempt.reviewNote ? (
                   <span className="mt-1 block text-xs">Reason: {attempt.reviewNote}</span>
                 ) : null}
+                <Button className="mt-2" variant="outline" size="sm" asChild>
+                  <Link href={`/my/results/${attempt.id}/correct`}>Correct returned result</Link>
+                </Button>
               </li>
             ))}
           </ul>
-          <p className="mt-3 text-sm">
-            Contact the training office to correct a returned result. Correction is not available in
-            the portal yet.
-          </p>
         </section>
       ) : null}
 

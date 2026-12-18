@@ -1,6 +1,6 @@
-import { and, eq } from "drizzle-orm";
+import { and, eq, isNull } from "drizzle-orm";
 
-import { attemptRevisions, examAttempts, resultSlips } from "@/db/schema";
+import { attemptRevisions, examAttempts, resultSlips, students } from "@/db/schema";
 import { db } from "@/lib/db";
 import { AppError } from "@/lib/errors";
 import type { SessionUser } from "@/modules/auth/guards";
@@ -33,7 +33,12 @@ export async function getAuthorisedSlip(
       resultSlips,
       and(eq(resultSlips.attemptId, examAttempts.id), eq(resultSlips.isCurrent, true)),
     )
-    .where(eq(examAttempts.id, attemptId))
+    .where(
+      and(
+        eq(examAttempts.id, attemptId),
+        user.role !== "admin" ? isNull(examAttempts.deletedAt) : undefined,
+      ),
+    )
     .limit(1);
 
   const row = rows[0];
@@ -55,12 +60,16 @@ export async function createAuthorisedDownload(
   revisionId?: string,
 ): Promise<string> {
   if (revisionId) {
-    if (user.role !== "admin" && user.role !== "staff") {
+    const isStudent = user.role === "student";
+    const owner = isStudent ? user.studentId : null;
+    if (isStudent && (!owner || user.mustChangePassword)) {
       throw new AppError("NOT_FOUND", "No previous Result Slip is available.");
     }
     const [previous] = await db
       .select({ storageKey: resultSlips.storageKey })
       .from(attemptRevisions)
+      .innerJoin(examAttempts, eq(examAttempts.id, attemptRevisions.attemptId))
+      .innerJoin(students, eq(students.id, examAttempts.studentId))
       .innerJoin(
         resultSlips,
         and(
@@ -68,7 +77,16 @@ export async function createAuthorisedDownload(
           eq(resultSlips.attemptId, attemptRevisions.attemptId),
         ),
       )
-      .where(and(eq(attemptRevisions.attemptId, attemptId), eq(attemptRevisions.id, revisionId)))
+      .where(
+        and(
+          eq(attemptRevisions.attemptId, attemptId),
+          eq(attemptRevisions.id, revisionId),
+          user.role !== "admin" ? isNull(examAttempts.deletedAt) : undefined,
+          owner ? eq(examAttempts.studentId, owner) : undefined,
+          owner ? eq(examAttempts.status, "returned") : undefined,
+          owner ? eq(students.status, "active") : undefined,
+        ),
+      )
       .limit(1);
     if (!previous) throw new AppError("NOT_FOUND", "No previous Result Slip is available.");
     return createDownloadUrl(previous.storageKey);

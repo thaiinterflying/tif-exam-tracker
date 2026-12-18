@@ -1,4 +1,4 @@
-import { and, asc, count, countDistinct, desc, eq, gte, lt, type SQL } from "drizzle-orm";
+import { and, asc, count, countDistinct, desc, eq, gte, isNull, lt, type SQL } from "drizzle-orm";
 
 import {
   examAttempts,
@@ -27,8 +27,9 @@ export type MonthKpis = {
 };
 
 function monthCondition(month: string | null): SQL[] {
-  if (!month) return [];
+  if (!month) return [isNull(examAttempts.deletedAt)];
   return [
+    isNull(examAttempts.deletedAt),
     gte(examAttempts.examDate, `${month}-01`),
     lt(examAttempts.examDate, monthStart(month, 1)),
   ];
@@ -36,7 +37,7 @@ function monthCondition(month: string | null): SQL[] {
 
 export async function getMonthKpis(month: string | null): Promise<MonthKpis> {
   const conditions = monthCondition(month);
-  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const where = and(...conditions);
 
   const [attempts, distinctStudents, passes, awaiting] = await Promise.all([
     db.select({ value: count() }).from(examAttempts).where(where),
@@ -57,7 +58,7 @@ export async function getMonthKpis(month: string | null): Promise<MonthKpis> {
     db
       .select({ value: count() })
       .from(examAttempts)
-      .where(eq(examAttempts.status, "awaiting_verification")),
+      .where(and(eq(examAttempts.status, "awaiting_verification"), isNull(examAttempts.deletedAt))),
   ]);
 
   const activeStudents = month
@@ -125,7 +126,7 @@ export type MonthlyReportRow = {
 
 export async function listMonthlyReport(month: string | null): Promise<MonthlyReportRow[]> {
   const conditions = monthCondition(month);
-  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const where = and(...conditions);
 
   return db
     .select(monthlySelect)
@@ -153,7 +154,7 @@ export async function listMonthlyPreview(
   pageSize = 25,
 ): Promise<{ rows: MonthlyReportRow[]; total: number }> {
   const conditions = monthCondition(month);
-  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const where = and(...conditions);
 
   const rows = await db
     .select(monthlySelect)
@@ -270,7 +271,8 @@ export async function listComplianceRows(categoryCode?: string): Promise<Complia
       result: examAttempts.result,
     })
     .from(examAttempts)
-    .innerJoin(students, eq(students.id, examAttempts.studentId));
+    .innerJoin(students, eq(students.id, examAttempts.studentId))
+    .where(isNull(examAttempts.deletedAt));
 
   const totals = await db
     .select({ categoryCode: subjects.categoryCode, value: count() })
@@ -377,6 +379,7 @@ export async function listRecentAttempts(limit = 10) {
     .from(examAttempts)
     .innerJoin(students, eq(students.id, examAttempts.studentId))
     .innerJoin(subjects, eq(subjects.id, examAttempts.subjectId))
+    .where(isNull(examAttempts.deletedAt))
     .orderBy(desc(examAttempts.examDate), desc(examAttempts.createdAt))
     .limit(limit);
 }

@@ -5,6 +5,7 @@ export type UploadedSlip = { path: string; filename: string; mimeType: string; s
 export async function uploadResultSlip(
   file: File,
   onProgress: (percentage: number) => void,
+  attemptId?: string,
 ): Promise<UploadedSlip> {
   if (!ALLOWED_SLIP_MIME_TYPES.some((mime) => mime === file.type)) {
     throw new Error("Choose a PDF, PNG, JPEG, WebP or GIF file.");
@@ -13,7 +14,8 @@ export async function uploadResultSlip(
     throw new Error("Choose a non-empty file no larger than 10 MiB.");
   }
 
-  const response = await fetch("/api/slips/upload-url", { method: "POST" });
+  const pathQuery = attemptId ? `?${new URLSearchParams({ attemptId })}` : "";
+  const response = await fetch(`/api/slips/upload-url${pathQuery}`, { method: "POST" });
   if (!response.ok) throw new Error("The upload could not be started.");
   const payload: unknown = await response.json();
   if (

@@ -10,6 +10,8 @@ import { StatusBadge } from "@/components/app/status-badge";
 import { Button } from "@/components/ui/button";
 import { formatDateDisplay, formatTimestampBangkok } from "@/lib/dates";
 import { requireRole } from "@/modules/auth/guards";
+import { can } from "@/modules/auth/policy";
+import { SubmissionDeletionDialog } from "@/modules/attempts/components/submission-deletion-dialog";
 import {
   getVerificationDetail,
   listAttemptRevisions,
@@ -41,6 +43,7 @@ export default async function VerificationDetailPage({
   const { attemptId } = await params;
   const query = await searchParams;
   const updated = typeof query.updated === "string";
+  const restored = query.restored === "1";
   const attempt = await getVerificationDetail(attemptId);
 
   if (!attempt) notFound();
@@ -68,7 +71,12 @@ export default async function VerificationDetailPage({
         <PageHeader
           title={`${attempt.categoryCode} · ${attempt.subjectCode}`}
           description={`${attempt.studentName} · ${attempt.studentNumber} · ${attempt.subjectName}`}
-          actions={<StatusBadge status={attempt.status} />}
+          actions={
+            <div className="flex flex-wrap items-center gap-2">
+              <StatusBadge status={attempt.status} />
+              {can(user.role, "attempts:manage-deleted") && <SubmissionDeletionDialog attemptId={attempt.id} version={attempt.version} operation="delete" />}
+            </div>
+          }
         />
 
         <p className="mt-2 text-sm text-muted-foreground">
@@ -78,15 +86,23 @@ export default async function VerificationDetailPage({
           >
             Open the student profile
           </Link>
+          {can(user.role, "audit:read") && (
+            <>
+              {" · "}
+              <Link className="underline-offset-4 hover:underline" href={`/audit?entityType=exam_attempt&entityId=${attempt.id}`}>
+                View audit trail
+              </Link>
+            </>
+          )}
         </p>
       </div>
 
-      {updated ? (
+      {updated || restored ? (
         <div
           role="status"
           className="rounded-md border border-success-border bg-success-surface px-4 py-3 text-sm text-success"
         >
-          Decision recorded.
+          {restored ? "Submission restored." : "Decision recorded."}
         </div>
       ) : null}
 

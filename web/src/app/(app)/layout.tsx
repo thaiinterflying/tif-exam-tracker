@@ -1,10 +1,11 @@
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { forbidden, redirect } from "next/navigation";
 
 import { AppSidebar } from "@/components/app/app-sidebar";
 import { BreadcrumbProvider } from "@/components/app/breadcrumb-context";
 import { TopBar } from "@/components/app/top-bar";
 import { requireUser } from "@/modules/auth/guards";
+import { can } from "@/modules/auth/policy";
 import { isStudentSubmissionEnabled } from "@/modules/student-portal/portal-settings";
 
 export const dynamic = "force-dynamic";
@@ -16,6 +17,9 @@ export default async function AppLayout({ children }: { children: React.ReactNod
 
   if (user.mustChangePassword && pathname !== "/settings/profile") {
     redirect("/settings/profile?force=1");
+  }
+  if (pathname === "/deleted-submissions" && !can(user.role, "attempts:manage-deleted")) {
+    forbidden();
   }
 
   const studentSubmission = user.role === "student" && (await isStudentSubmissionEnabled());

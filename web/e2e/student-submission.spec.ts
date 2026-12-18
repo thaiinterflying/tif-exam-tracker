@@ -56,6 +56,7 @@ test.describe.serial("student self-submission flow", () => {
     await page.getByLabel("Email").fill(studentEmail);
     await page.getByLabel("Course").selectOption("CPL Modular");
     await page.getByLabel(/CPL\(A\)/).check();
+    await page.getByLabel(/PPL\(A\)/).check();
     await page.getByRole("button", { name: "Create student profile" }).click();
     await expect(page).toHaveURL(new RegExp(`/students/${studentNumber}`));
 
@@ -137,6 +138,60 @@ test.describe.serial("student self-submission flow", () => {
     await context.close();
   });
 
+  test("student corrects and replaces the attachment on a returned result", async ({ browser }) => {
+    const staff = await contextWithState(browser, "e2e/.auth/staff.json");
+    await staff.page.goto(`/records?q=${studentNumber}`);
+    await staff.page.getByRole("link", { name: "Open", exact: true }).click();
+    await expect(staff.page).toHaveURL(/\/verification\/[a-f0-9-]{36}$/);
+    const verificationPath = new URL(staff.page.url()).pathname;
+    await staff.page
+      .getByLabel("Reason for return")
+      .fill("Please correct the exam details and attachment.");
+    await staff.page.getByRole("button", { name: "Return for correction" }).click();
+    await expect(staff.page.getByText("Returned", { exact: true }).first()).toBeVisible();
+
+    const context = await browser.newContext({
+      baseURL: process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000",
+      storageState: { cookies: [], origins: [] },
+    });
+    const page = await context.newPage();
+    await page.goto("/student/sign-in");
+    await page.getByLabel("Email").fill(studentEmail);
+    await page.getByLabel("Password", { exact: true }).fill(NEW_PASSWORD);
+    await page.getByRole("button", { name: "Sign in" }).click();
+    await expect(page).toHaveURL(/\/my\/progress/);
+    await page.getByRole("link", { name: "Correct returned result" }).click();
+    await expect(page.getByRole("heading", { name: "Correct and resubmit" })).toBeVisible();
+    await expect(page.getByText("Please correct the exam details and attachment.")).toBeVisible();
+    await page.getByLabel("Corrected exam type").selectOption("PPL(A)");
+    await page.getByLabel("Corrected subject").selectOption({ index: 2 });
+    await page.getByLabel("Corrected attempt number").fill("2");
+    await page
+      .getByLabel(/Replace Result Slip/)
+      .setInputFiles({ name: "student-corrected-slip.png", mimeType: "image/png", buffer: PNG });
+    await expect(page.getByText("student-corrected-slip.png uploaded")).toBeVisible({
+      timeout: 20_000,
+    });
+    await page.getByRole("button", { name: "Resubmit for verification" }).click();
+    await expect(page).toHaveURL(/\/my\/progress\?resubmitted=1/);
+    await expect(
+      page.getByText("Corrected result submitted for verification.", { exact: false }),
+    ).toBeVisible();
+    await expect(page.getByRole("link", { name: "Correct returned result" })).toHaveCount(0);
+
+    await staff.page.goto(verificationPath);
+    await expect(staff.page.getByRole("heading", { level: 1 })).toContainText("PPL(A)");
+    await expect(staff.page.getByRole("navigation", { name: "Breadcrumb" })).toContainText(
+      `${studentNumber} · Attempt 2`,
+    );
+    await expect(staff.page.getByText("student-corrected-slip.png", { exact: true })).toBeVisible();
+    await expect(
+      staff.page.getByText("Awaiting verification", { exact: true }).first(),
+    ).toBeVisible();
+    await context.close();
+    await staff.context.close();
+  });
+
   test("each sign-in page rejects the other role", async ({ browser }) => {
     const baseURL = process.env.PLAYWRIGHT_BASE_URL ?? "http://localhost:3000";
     const adminEmail = process.env.SEED_ADMIN_EMAIL ?? "sirirumppa.ara@tif.ac.th";
@@ -152,7 +207,9 @@ test.describe.serial("student self-submission flow", () => {
     await staffPage.getByLabel("Password", { exact: true }).fill(NEW_PASSWORD);
     await staffPage.getByRole("button", { name: "Sign in" }).click();
     await expect(
-      staffPage.getByText("This page is for staff and administrators. Use the student sign-in page."),
+      staffPage.getByText(
+        "This page is for staff and administrators. Use the student sign-in page.",
+      ),
     ).toBeVisible();
     await studentOnStaff.close();
 
@@ -212,14 +269,12 @@ test.describe.serial("student self-submission flow", () => {
     const enable = restore.page.getByRole("button", { name: "Enable self-submission" });
     if ((await enable.count()) > 0) {
       await enable.click();
-      await expect(
-        restore.page.getByText("Student self-submission is now enabled."),
-      ).toBeVisible();
+      await expect(restore.page.getByText("Student self-submission is now enabled.")).toBeVisible();
     }
     await restore.context.close();
   });
 
-  test("administrator approves the student submission and progress becomes verified", async ({
+  test("administrator approves the corrected submission and progress becomes verified", async ({
     browser,
   }) => {
     const { context, page } = await contextWithState(browser, "e2e/.auth/admin.json");
@@ -228,7 +283,7 @@ test.describe.serial("student self-submission flow", () => {
     await expect(page.getByRole("link", { name: "Open" }).first()).toBeVisible();
     await page.getByRole("link", { name: "Open" }).first().click();
 
-    await expect(page.getByRole("heading", { level: 1 })).toContainText("CPL(A)");
+    await expect(page.getByRole("heading", { level: 1 })).toContainText("PPL(A)");
     await page.getByLabel("The slip belongs to the recorded student").check();
     await page.getByLabel("The subject and exam date match the slip").check();
     await page.getByLabel("The recorded result matches the slip").check();
@@ -238,7 +293,7 @@ test.describe.serial("student self-submission flow", () => {
     await expect(page.getByText("Verified", { exact: true }).first()).toBeVisible();
 
     await page.goto(`/students/${studentNumber}`);
-    await expect(page.getByText("1 / 13 · 8%")).toBeVisible();
+    await expect(page.getByText("1 / 9 · 11%")).toBeVisible();
 
     await context.close();
   });

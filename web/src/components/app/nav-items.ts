@@ -10,6 +10,7 @@ import {
   ScrollText,
   ShieldCheck,
   Table2,
+  Trash2,
   UserCog,
   Users,
 } from "lucide-react";
@@ -108,6 +109,13 @@ export const navItems: readonly NavItem[] = [
     label: "Accounts",
     href: "/settings/accounts",
     icon: UserCog,
+    roles: ["admin"],
+    section: "administration",
+  },
+  {
+    label: "Deleted submissions",
+    href: "/deleted-submissions",
+    icon: Trash2,
     roles: ["admin"],
     section: "administration",
   },

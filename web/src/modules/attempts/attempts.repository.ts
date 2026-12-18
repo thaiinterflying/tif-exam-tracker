@@ -1,4 +1,17 @@
-import { and, asc, count, desc, eq, gte, ilike, inArray, lt, or, type SQL } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  gte,
+  ilike,
+  inArray,
+  isNull,
+  lt,
+  or,
+  type SQL,
+} from "drizzle-orm";
 import { alias } from "drizzle-orm/pg-core";
 
 import {
@@ -88,7 +101,7 @@ export type AttemptListRow = {
 export async function listRecords(
   query: AttemptListQuery,
 ): Promise<{ rows: AttemptListRow[]; total: number }> {
-  const conditions: SQL[] = [];
+  const conditions: SQL[] = [isNull(examAttempts.deletedAt)];
 
   if (query.status !== "all") conditions.push(eq(examAttempts.status, query.status));
   if (query.result !== "all") conditions.push(eq(examAttempts.result, query.result));
@@ -110,7 +123,7 @@ export async function listRecords(
     if (search) conditions.push(search);
   }
 
-  const where = conditions.length > 0 ? and(...conditions) : undefined;
+  const where = and(...conditions);
 
   const sortColumn =
     query.sort === "student"
@@ -167,6 +180,7 @@ export async function queueCounts() {
   const rows = await db
     .select({ status: examAttempts.status, value: count() })
     .from(examAttempts)
+    .where(isNull(examAttempts.deletedAt))
     .groupBy(examAttempts.status);
 
   const counts = { awaiting: 0, returned: 0, verified: 0 };
@@ -184,7 +198,7 @@ export async function listQueue(
   pageSize = 25,
 ): Promise<{ rows: AttemptListRow[]; total: number }> {
   const status = queueStatus[tab];
-  const where = eq(examAttempts.status, status);
+  const where = and(eq(examAttempts.status, status), isNull(examAttempts.deletedAt));
 
   const order =
     tab === "awaiting"
@@ -233,7 +247,10 @@ export type VerificationDetail = AttemptListRow & {
   slipUploadedAt: Date | null;
 };
 
-export async function getVerificationDetail(attemptId: string): Promise<VerificationDetail | null> {
+export async function getVerificationDetail(
+  attemptId: string,
+  ownerStudentId?: string,
+): Promise<VerificationDetail | null> {
   const rows = await db
     .select({
       ...attemptColumns,
@@ -259,13 +276,19 @@ export async function getVerificationDetail(attemptId: string): Promise<Verifica
       resultSlips,
       and(eq(resultSlips.attemptId, examAttempts.id), eq(resultSlips.isCurrent, true)),
     )
-    .where(eq(examAttempts.id, attemptId))
+    .where(
+      and(
+        eq(examAttempts.id, attemptId),
+        isNull(examAttempts.deletedAt),
+        ownerStudentId ? eq(examAttempts.studentId, ownerStudentId) : undefined,
+      ),
+    )
     .limit(1);
 
   return rows[0] ?? null;
 }
 
-export async function getAttemptForService(attemptId: string) {
+export async function getAttemptForService(attemptId: string, ownerStudentId?: string) {
   const rows = await db
     .select({
       id: examAttempts.id,
@@ -290,7 +313,13 @@ export async function getAttemptForService(attemptId: string) {
     })
     .from(examAttempts)
     .innerJoin(subjects, eq(subjects.id, examAttempts.subjectId))
-    .where(eq(examAttempts.id, attemptId))
+    .where(
+      and(
+        eq(examAttempts.id, attemptId),
+        isNull(examAttempts.deletedAt),
+        ownerStudentId ? eq(examAttempts.studentId, ownerStudentId) : undefined,
+      ),
+    )
     .limit(1);
 
   return rows[0] ?? null;
@@ -339,8 +368,8 @@ export async function listCorrectionCategories(
   return [...categories.values()];
 }
 
-export async function listAttemptRevisions(attemptId: string) {
-  const rows = await db
+export async function listAttemptRevisions(attemptId: string, ownerStudentId?: string) {
+  const revisions = db
     .select({
       id: attemptRevisions.id,
       revisionNo: attemptRevisions.revisionNo,
@@ -353,11 +382,17 @@ export async function listAttemptRevisions(attemptId: string) {
       previousSlipId: attemptRevisions.previousSlipId,
     })
     .from(attemptRevisions)
+    .innerJoin(examAttempts, eq(examAttempts.id, attemptRevisions.attemptId))
     .leftJoin(revisionActor, eq(revisionActor.id, attemptRevisions.actorUserId))
-    .where(eq(attemptRevisions.attemptId, attemptId))
+    .where(
+      and(
+        eq(attemptRevisions.attemptId, attemptId),
+        ownerStudentId ? eq(examAttempts.studentId, ownerStudentId) : undefined,
+      ),
+    )
     .orderBy(desc(attemptRevisions.revisionNo));
 
-  return rows;
+  return ownerStudentId ? revisions.limit(100) : revisions;
 }
 
 export async function listCategoriesWithSubjects() {

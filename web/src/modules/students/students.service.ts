@@ -1,4 +1,4 @@
-import { and, eq, ne } from "drizzle-orm";
+import { and, eq, isNull, ne } from "drizzle-orm";
 
 import {
   examAttempts,
@@ -428,7 +428,7 @@ export async function nextAttemptNumbers(
   const rows = await db
     .select({ subjectId: examAttempts.subjectId, attemptNo: examAttempts.attemptNo })
     .from(examAttempts)
-    .where(and(eq(examAttempts.studentId, studentId), eq(examAttempts.categoryCode, categoryCode)));
+    .where(and(eq(examAttempts.studentId, studentId), eq(examAttempts.categoryCode, categoryCode), isNull(examAttempts.deletedAt)));
 
   const maxBySubject = new Map<string, number>();
   for (const row of rows) {
