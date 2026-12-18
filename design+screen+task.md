@@ -6307,6 +6307,9 @@ There is one deployable application. The browser never holds a database credenti
 never calls Supabase with a role key. The only browser-to-Supabase traffic is a PUT to a
 short-lived signed upload URL and a GET to a short-lived signed download URL.
 
+Vercel Functions run in Singapore (`sin1`) alongside Supabase (`ap-southeast-1`).
+The region is declared in `web/vercel.json` (DC-020).
+
 ### 6.17.2 Runtime boundaries
 
 | Boundary | Runs where | Allowed to | Not allowed to |
@@ -10438,6 +10441,17 @@ The document version increases with each accepted change.
 - Affected APIs: API-019, API-028, API-029, operational queries and reports.
 - Affected tasks: TASK-052. Rollout requires a database backup before replacing the identity constraint and applying the generated migration to a shared environment.
 - Approval status: Approved by the requester on 2026-12-18. This replaces the hard-delete request.
+
+### DC-020 — Run Vercel Functions in Singapore
+
+- Date and time: 2026-12-18 15:59 (Asia/Bangkok)
+- Changed sections: 6.17.1 System architecture and TASK-049 Vercel configuration.
+- Previous design: The application inherited the Vercel project default region. Production requests were executing in Washington, D.C. (`iad1`).
+- New design: Set the Vercel Functions region to Singapore (`sin1`) in `web/vercel.json`, alongside Supabase (`ap-southeast-1`). Verify the function region, health, and authenticated Dashboard response times after deployment.
+- Reason: Reduce cross-region round trips for requests that read PostgreSQL or access Storage.
+- Affected requirements and screens: REQ-021, REQ-030, SCR-001, SCR-002.
+- Affected APIs and tasks: API-022, TASK-049. The API contract is unchanged.
+- Approval status: The requester approved the production rollout on 2026-12-18.
 
 ### Change template
 
