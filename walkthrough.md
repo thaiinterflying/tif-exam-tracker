@@ -1770,3 +1770,46 @@ BLOCKERS:
 
 DESIGN CHANGES:
 - DC-019 rollout. No change to the approved design.
+
+## 2026-12-22 11:45 (Asia/Bangkok) — TASK-053 — Neon PostgreSQL
+
+STATUS: In Progress
+PRIORITY: High
+MODULE: foundation
+
+IMPLEMENTATION SUMMARY:
+Configured local Next.js runtime for pooled Neon and Drizzle for direct Neon access.
+Applied both migrations and seeded the catalogue. Existing Supabase data and private storage are unchanged.
+
+FILES CREATED:
+- Local ignored database settings backup only.
+
+FILES MODIFIED:
+- AGENTS.md, design+screen+task.md, walkthrough.md, web/.env.example, web/README.md, web/src/lib/db/index.ts and ignored web/.env.local.
+
+TESTS EXECUTED:
+- npm run db:migrate and npm run db:seed succeeded. Verified 43 subjects, zero accounts and zero students.
+- npm run lint, npm run typecheck and npm run build exited 0.
+- npm run test:unit passed 71/71.
+- npm run test:integration initially failed 45/45 with ECONNREFUSED, then passed 45/45 after starting local PostgreSQL.
+
+PLAYWRIGHT RESULTS:
+- npm run test:e2e -- csp.spec.ts --no-deps --project=chromium-desktop passed 2/2 in 5.1s.
+
+ACCEPTANCE CRITERIA RESULTS:
+- Direct migration and pooled access passed. Local API-022 returned 200 twice with db and storage ok and two migrations.
+
+ISSUES FOUND:
+- Local test database offline.
+
+ISSUES FIXED:
+- Started local PostgreSQL for integration verification.
+
+REMAINING ISSUES:
+- Vercel unchanged. No existing accounts or student records copied.
+
+BLOCKERS:
+- Pending data transfer decision and separate E2E storage for full regression.
+
+DESIGN CHANGES:
+- DC-021

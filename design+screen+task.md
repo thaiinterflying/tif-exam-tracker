@@ -10,7 +10,7 @@
 
 | Field | Value |
 | --- | --- |
-| Document version | 1.3.8 |
+| Document version | 1.3.9 |
 | Product name | TIF Exam Tracker |
 | Organisation | Thai Inter Flying (TIF), Training Standards Division |
 | Document created | 2026-11-07 |
@@ -244,7 +244,7 @@ audit log, account administration, notifications inbox, exam links, health check
 | --- | --- | --- |
 | DD-01 | Production app in `web/`; legacy trial untouched at root | Preserves reference material and avoids mixing build tooling with static files |
 | DD-02 | Auth.js Credentials with Argon2id in Phase 1; Entra ID deferred | No Microsoft approval needed to ship; accounts are provisioned manually |
-| DD-03 | Supabase PostgreSQL + private Storage instead of Cloudinary | Slips are confidential; Cloudinary is delivery-optimised for public media. Supabase is already the approved database and supports private buckets with signed URLs |
+| DD-03 | Neon PostgreSQL + private Supabase Storage instead of Cloudinary | Slips are confidential; Cloudinary is delivery-optimised for public media. Supabase Storage supports private buckets with signed URLs |
 | DD-04 | Server-only database access; no browser Supabase client | Removes the publishable-key/RLS attack surface from the browser; all authorization is server-side |
 | DD-05 | Direct-to-storage signed uploads, never multipart through a Server Action | Vercel request bodies are about 4.5 MB, below the 10 MiB product limit |
 | DD-06 | Date-only strings and `Asia/Bangkok` today; no date library | Prevents off-by-one-day bugs in deadline logic |
@@ -5375,10 +5375,9 @@ change yields `INVALID_TRANSITION`, an unchanged status yields `STALE_VERSION`.
 
 ## 6.15 DATA MODEL
 
-Database: PostgreSQL 15+ on Supabase, `ap-southeast-1`. Access is exclusively through the
+Database: PostgreSQL 15+ on Neon, `ap-southeast-1`. Access is exclusively through the
 Next.js server using Drizzle ORM and the `postgres` driver with `prepare: false` against
-the Supavisor session pooler (port 5432). Migrations use the same session pooler. The
-transaction pooler is not used (DC-004).
+the Neon pooler. Migrations connect directly (DC-021).
 
 Conventions:
 
@@ -6296,7 +6295,7 @@ shared cache.
 ```mermaid
 flowchart LR
     B[Browser] -->|HTTPS| V[Vercel Next.js Node runtime]
-    V -->|Drizzle and postgres.js| P[(Supabase PostgreSQL)]
+    V -->|Drizzle and postgres.js| P[(Neon PostgreSQL)]
     V -->|Service role, signed URLs| S[(Supabase private Storage)]
     B -->|Direct signed upload| S
     C[Vercel Cron] -->|Bearer secret| V
@@ -6725,11 +6724,7 @@ cache (6.16.29).
 
 ### 6.19.5 Connections and serverless behaviour
 
-- Runtime uses the Supabase Supavisor session pooler on port 5432 with `prepare: false`.
-- Migrations use the session pooler on port 5432.
-- The transaction pooler (6543) is not used. With `postgres.js`, a cancelled Server
-  Component render can leave the pooled backend waiting in `active/ClientRead`; a few
-  cancelled navigations exhausted the pool and later queries timed out (DC-004).
+- Runtime uses Neon pooled TLS with `prepare: false`. Migrations use direct TLS (DC-021).
 - The `postgres` client is cached on `globalThis` and reused, with `max` bounded at 5.
   Every route bundle shares the pool; without the cache each chunk opened its own pool
   and the project connection limit was reached.
@@ -6815,8 +6810,8 @@ notes, raw emails or IPs. Email and IP are hashed when correlation is required.
 
 | Variable | Scope | Required | Notes |
 | --- | --- | --- | --- |
-| `DATABASE_URL` | server | Yes | Supavisor session pooler, port 5432 (DC-004) |
-| `DIRECT_URL` | server, migrations | Yes | Session pooler or direct connection, port 5432 |
+| `DATABASE_URL` | server | Yes | Neon pooled TLS (DC-021) |
+| `DIRECT_URL` | server, migrations | Yes | Neon direct TLS (DC-021) |
 | `AUTH_SECRET` | server | Yes | At least 32 random bytes |
 | `AUTH_URL` | server | Production | Canonical application URL |
 | `AUTH_TRUST_HOST` | server | Yes on Vercel | Required behind the proxy |
@@ -6889,7 +6884,7 @@ notes, raw emails or IPs. Email and IP are hashed when correlation is required.
 
 ### 6.20.11 Runbooks
 
-- **Database unreachable:** health 503, pages error; check Supabase status, connection
+- **Database unreachable:** health 503, pages error; check Neon status, connection
   string and pooler; do not restart the app repeatedly; restore from a known state only
   with approval.
 - **Storage unreachable:** uploads fail, existing slips fail to sign; the rest of the app
@@ -7058,6 +7053,12 @@ trial is never modified, and every unlisted path is proposed.
   - [ ] Build contains no secret.
   - [ ] Walkthrough entry appended.
 
+### TASK-053 — Neon database configuration
+
+- STATUS: In Progress | PRIORITY: High | MODULE: foundation
+- Dependencies: TASK-003 (Done). REQ-030, API-022, DC-021.
+- Verify pooled and direct access, migrations, application health and regression suites. Preserve slip access and isolate tests.
+
 ### TASK-003 — Database client, Drizzle configuration and migration pipeline
 
 - STATUS: Done | PRIORITY: Critical | MODULE: foundation
@@ -7066,7 +7067,7 @@ trial is never modified, and every unlisted path is proposed.
 - BUSINESS VALUE: All later data work needs a safe connection and migration discipline.
 - RELATED: REQ-030; FEAT-029; no screen; BR-031; all entities; API-022.
 - DEPENDENCIES: TASK-001, TASK-002.
-- PRECONDITIONS: A Supabase project and database URLs exist for local and test.
+- PRECONDITIONS: A Neon project and isolated test database URLs exist for local and test.
 - SCOPE: Create the Drizzle client with `postgres.js`, `prepare: false`, a global reuse
   pattern for serverless, `drizzle.config.ts` using `DIRECT_URL`, and a test harness that
   migrates an ephemeral database and truncates between tests.
@@ -10452,6 +10453,12 @@ The document version increases with each accepted change.
 - Affected requirements and screens: REQ-021, REQ-030, SCR-001, SCR-002.
 - Affected APIs and tasks: API-022, TASK-049. The API contract is unchanged.
 - Approval status: The requester approved the production rollout on 2026-12-18.
+
+### DC-021 — Neon PostgreSQL
+
+- 2026-12-22 11:42 (Asia/Bangkok). Owner approved changing database provider.
+- Sections 6.15, 6.17, operations and TASK-003, TASK-049, TASK-053. REQ-030, API-022. No screen or API changes.
+- Replace Supavisor runtime and migration connections with Neon pooled runtime and direct migrations in Singapore. Keep private Supabase Storage for existing slips pending separate storage configuration.
 
 ### Change template
 

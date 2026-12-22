@@ -64,8 +64,7 @@ student correction/resubmission, student self-submission, automated email notifi
 
 **Hard constraints:**
 
-- Deployment target is Vercel; database and object storage are Supabase (PostgreSQL and
-  private Storage). Region: `ap-southeast-1` unless the data-residency decision changes.
+- Deployment target is Vercel; database is Neon PostgreSQL and object storage is private Supabase Storage. Region: `ap-southeast-1` unless the data-residency decision changes.
 - UI copy is English in v1. Thai localisation is deferred.
 - No gradients. No emoji as UI icons. White page background (see blueprint section 6.9).
 - Result Slips are confidential personal documents. They must never be publicly
@@ -90,9 +89,9 @@ explicit approval recorded in the blueprint change log.
 | Runtime | Node.js 22 LTS (Vercel Node runtime, not Edge, for auth/storage/crypto) |
 | UI | React 19, Tailwind CSS v4, shadcn/ui, Radix primitives |
 | Icons | `lucide-react` only |
-| Database | PostgreSQL 15+ (Supabase) |
+| Database | PostgreSQL 15+ (Neon) |
 | ORM | Drizzle ORM + `drizzle-kit` migrations |
-| DB driver | `postgres` (postgres.js), `prepare: false` on the Supabase pooler |
+| DB driver | `postgres` (postgres.js), `prepare: false` on the Neon pooler |
 | Validation | Zod 3.x |
 | Authentication | Auth.js v5 (`next-auth@5`) Credentials provider, JWT sessions |
 | Password hashing | `@node-rs/argon2` (Argon2id) |
@@ -356,15 +355,10 @@ the blueprint with a change-log entry first.
   the mutation they describe.
 - Optimistic concurrency uses `exam_attempts.version`; never update a verification
   without checking the expected version and current status.
-- Connection pooling: runtime uses the Supabase Supavisor **session** pooler on port
-  5432 with `prepare: false`; migrations use the same session pooler. The transaction
-  pooler (6543) is not used: with `postgres.js`, aborted Server Component renders left
-  pooled backends stuck in `active/ClientRead`, which exhausted the project pool and
-  hung every later request (DC-004). Revisit only with a different driver or a verified
-  fix.
+- Connection pooling: Neon pooled runtime with `prepare: false`, direct migrations (DC-021).
 - The database client is cached on `globalThis` in every environment. Next.js evaluates
   the module once per server bundle; without the cache each route chunk opens its own
-  pool and exhausts the Supabase connection limit (DC-004).
+  pool and exhausts the database connection limit (DC-004).
 - No row-level security reliance for authorization. All access is server-side through
   the application; the database is never exposed to the browser. This decision is
   recorded in the blueprint and must be revisited if a browser database client is ever

@@ -15,8 +15,8 @@ Copy `.env.example` to `.env.local` and provide real values. Never commit `.env.
 
 | Variable | Purpose |
 | --- | --- |
-| `DATABASE_URL` | Supabase Supavisor session pooler (`prepare:false`, port 5432) |
-| `DIRECT_URL` | Session pooler or direct PostgreSQL connection, used by migrations and seeds |
+| `DATABASE_URL` | Neon pooled endpoint (`prepare:false`, port 5432) |
+| `DIRECT_URL` | Direct Neon PostgreSQL connection, used by migrations and seeds |
 | `TEST_DATABASE_URL` | Dedicated integration-test database |
 | `AUTH_SECRET` | Auth.js signing secret, 32+ characters |
 | `AUTH_URL`, `APP_BASE_URL` | Public origin, e.g. `https://tracker.example` |
@@ -41,7 +41,7 @@ npm run db:seed:admin    # initial accounts from SEED_* variables
 npm run dev
 ```
 
-Local PostgreSQL can be used instead of Supabase for development. Point `DATABASE_URL`
+Local PostgreSQL can be used instead of Neon for development. Point `DATABASE_URL`
 and `DIRECT_URL` at it; storage still uses Supabase.
 
 ## Commands
@@ -102,9 +102,7 @@ migrations against that database before the suite.
 
 ## Operations
 
-- Runtime uses the Supavisor **session** pooler on port 5432. The transaction pooler is
-  not used: cancelled Server Component renders left pooled backends stuck in
-  `active/ClientRead` and later queries timed out (DC-004).
+- Use the Neon hostname containing `-pooler` at runtime and the direct hostname for migrations (DC-021). Keep TLS and channel binding required on both connections. Supabase Storage remains private.
 - The `postgres.js` pool is cached on `globalThis` and shared by every route bundle with
   `max` 5, so a server instance never opens one pool per chunk.
 - `GET /api/health` returns database/storage state, migration count and version. Add
@@ -120,7 +118,7 @@ migrations against that database before the suite.
 
 1. Import the repository, set the project root to `web`.
 2. Add the environment variables above for Production and Preview separately. Preview
-   must use a different Supabase project and synthetic data.
+   must use an isolated Neon database, separate Supabase Storage and synthetic data.
 3. Run `drizzle-kit migrate` with `DIRECT_URL` before promotion; never use the pooled URL
    for migrations.
 4. Deploy, then call `/api/health` and confirm `{"status":"ok"}`.

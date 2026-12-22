@@ -8,11 +8,9 @@ import { env } from "@/lib/env";
  *
  * The pool is cached on `globalThis` in every environment. Next.js evaluates this
  * module once per server bundle, so without the cache each route chunk opens its
- * own pool and the Supabase pooler connection limit (default 15) is exhausted under
- * normal traffic, which makes queries queue until the request times out.
+ * own pool and multiplies connections under load.
  *
- * Supavisor requires `prepare: false` (transaction mode cannot reuse named
- * statements across clients).
+ * DC-021 keeps prepared statements disabled on the Neon pooled endpoint.
  */
 const globalForDb = globalThis as unknown as {
   sql?: ReturnType<typeof postgres>;
