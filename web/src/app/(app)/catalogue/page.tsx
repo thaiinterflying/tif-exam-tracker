@@ -5,6 +5,7 @@ import { BookOpen } from "lucide-react";
 import { EmptyState } from "@/components/app/empty-state";
 import { PageHeader } from "@/components/app/page-header";
 import { TableShell } from "@/components/app/table-shell";
+import { Button } from "@/components/ui/button";
 import { cn } from "@/lib/utils";
 import { requireUser } from "@/modules/auth/guards";
 import { listCategoriesWithSubjects } from "@/modules/attempts/attempts.repository";
@@ -16,7 +17,7 @@ export const dynamic = "force-dynamic";
 type SearchParams = Promise<Record<string, string | string[] | undefined>>;
 
 export default async function CataloguePage({ searchParams }: { searchParams: SearchParams }) {
-  await requireUser("/catalogue");
+  const user = await requireUser("/catalogue");
   const params = await searchParams;
   const requested = typeof params.category === "string" ? params.category : "";
   const [categories, version] = await Promise.all([
@@ -32,6 +33,13 @@ export default async function CataloguePage({ searchParams }: { searchParams: Se
       <PageHeader
         title="Exam catalogue"
         description={`Approved CAAT knowledge-exam subjects. Source: ${version}.`}
+        actions={
+          user.role === "admin" ? (
+            <Button variant="outline" asChild>
+              <Link href="/settings/courses">Manage courses</Link>
+            </Button>
+          ) : undefined
+        }
       />
 
       {categories.length === 0 ? (

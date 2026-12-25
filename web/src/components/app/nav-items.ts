@@ -7,6 +7,7 @@ import {
   FileSpreadsheet,
   GraduationCap,
   LayoutDashboard,
+  Library,
   ScrollText,
   ShieldCheck,
   Table2,
@@ -104,6 +105,13 @@ export const navItems: readonly NavItem[] = [
     icon: Bell,
     roles: ["admin", "staff", "student"],
     section: "workspace",
+  },
+  {
+    label: "Courses",
+    href: "/settings/courses",
+    icon: Library,
+    roles: ["admin"],
+    section: "administration",
   },
   {
     label: "Accounts",
