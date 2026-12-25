@@ -21,9 +21,13 @@ export const envSchema = z.object({
   AUTH_URL: optionalUrl,
   AUTH_TRUST_HOST: booleanFlag.default("true"),
   APP_BASE_URL: z.string().url(),
-  SUPABASE_URL: z.string().url(),
-  SUPABASE_SERVICE_ROLE_KEY: z.string().min(1),
-  SUPABASE_SLIP_BUCKET: z.string().min(1).default("result-slips"),
+  // Neon Object Storage (S3-compatible private bucket). Optional at build time so deployments
+  // succeed before credentials are configured; storage calls fail loudly if unset.
+  AWS_ENDPOINT_URL_S3: optionalUrl,
+  AWS_REGION: optionalString(1),
+  AWS_ACCESS_KEY_ID: optionalString(1),
+  AWS_SECRET_ACCESS_KEY: optionalString(1),
+  S3_SLIP_BUCKET: z.string().min(1).default("result-slips"),
   STUDENT_PORTAL_ENABLED: booleanFlag.default("false"),
   STUDENT_SUBMISSION_ENABLED: booleanFlag.default("false"),
   CRON_SECRET: z.string().min(16),

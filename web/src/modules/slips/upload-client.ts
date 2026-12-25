@@ -34,7 +34,6 @@ export async function uploadResultSlip(
     xhr.open("PUT", signedUrl);
     xhr.timeout = 60_000;
     xhr.setRequestHeader("content-type", file.type);
-    xhr.setRequestHeader("x-upsert", "false");
     xhr.upload.onprogress = (event) => {
       if (event.lengthComputable && event.total > 0) {
         onProgress(Math.round((event.loaded / event.total) * 100));

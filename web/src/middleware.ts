@@ -3,15 +3,26 @@ import { NextResponse, type NextRequest } from "next/server";
 const SESSION_COOKIES = ["authjs.session-token", "__Secure-authjs.session-token"];
 const PUBLIC_PATHS = ["/sign-in", "/student/sign-in", "/forbidden", "/design"];
 
+function storageOrigin(): string {
+  const endpoint = process.env.AWS_ENDPOINT_URL_S3;
+  if (!endpoint) return "";
+  try {
+    return new URL(endpoint).origin;
+  } catch {
+    return "";
+  }
+}
+
 function contentSecurityPolicy(nonce: string): string {
-  const supabase = process.env.SUPABASE_URL ?? "";
+  const origin = storageOrigin();
+  const storageDirective = origin ? ` ${origin}` : "";
   return [
     "default-src 'self'",
     `script-src 'self' 'nonce-${nonce}' 'strict-dynamic'`,
     "style-src 'self' 'unsafe-inline'",
-    `img-src 'self' data: blob: ${supabase}`,
-    `frame-src 'self' ${supabase}`,
-    `connect-src 'self' ${supabase}`,
+    `img-src 'self' data: blob:${storageDirective}`,
+    `frame-src 'self'${storageDirective}`,
+    `connect-src 'self'${storageDirective}`,
     "font-src 'self' data:",
     "object-src 'none'",
     "base-uri 'self'",

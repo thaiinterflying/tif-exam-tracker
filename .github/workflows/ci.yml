@@ -19,9 +19,7 @@ jobs:
       AUTH_SECRET: ci-only-secret-value-at-least-32-characters
       AUTH_URL: http://localhost:3000
       APP_BASE_URL: http://localhost:3000
-      SUPABASE_URL: https://example.supabase.co
-      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-service-role-key
-      SUPABASE_SLIP_BUCKET: result-slips
+      S3_SLIP_BUCKET: result-slips
       CRON_SECRET: ci-only-cron-secret-value
     steps:
       - uses: actions/checkout@v4
@@ -59,9 +57,7 @@ jobs:
       AUTH_SECRET: ci-only-secret-value-at-least-32-characters
       AUTH_URL: http://localhost:3000
       APP_BASE_URL: http://localhost:3000
-      SUPABASE_URL: https://example.supabase.co
-      SUPABASE_SERVICE_ROLE_KEY: ci-placeholder-service-role-key
-      SUPABASE_SLIP_BUCKET: result-slips
+      S3_SLIP_BUCKET: result-slips
       CRON_SECRET: ci-only-cron-secret-value
     steps:
       - uses: actions/checkout@v4

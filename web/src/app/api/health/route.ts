@@ -2,7 +2,7 @@ import { NextResponse } from "next/server";
 
 import { env } from "@/lib/env";
 import { sql } from "@/lib/db";
-import { checkStorageReachable } from "@/modules/slips/storage";
+import { checkStorageReachable, isStorageConfigured } from "@/modules/slips/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -48,11 +48,15 @@ export async function GET(request: Request) {
     db = "error";
   }
 
-  try {
-    await withTimeout(checkStorageReachable(), 2_000);
-    storage = "ok";
-  } catch {
-    storage = "error";
+  if (!isStorageConfigured()) {
+    storage = "not_configured";
+  } else {
+    try {
+      await withTimeout(checkStorageReachable(), 2_000);
+      storage = "ok";
+    } catch {
+      storage = "error";
+    }
   }
 
   const checkedAt = new Date().toISOString();

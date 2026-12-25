@@ -3,53 +3,66 @@ import { config } from "dotenv";
 config({ path: ".env.local" });
 config();
 
-import { createClient } from "@supabase/supabase-js";
+import {
+  DeleteObjectCommand,
+  GetObjectCommand,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
-const url = process.env.SUPABASE_URL;
-const key = process.env.SUPABASE_SERVICE_ROLE_KEY;
-const bucketName = process.env.SUPABASE_SLIP_BUCKET ?? "result-slips";
+const endpoint = process.env.AWS_ENDPOINT_URL_S3;
+const region = process.env.AWS_REGION ?? "us-east-1";
+const accessKeyId = process.env.AWS_ACCESS_KEY_ID;
+const secretAccessKey = process.env.AWS_SECRET_ACCESS_KEY;
+const bucket = process.env.S3_SLIP_BUCKET ?? "result-slips";
 
-if (!url || !key) {
-  throw new Error("Supabase storage environment is incomplete.");
+if (!endpoint || !accessKeyId || !secretAccessKey) {
+  throw new Error("Neon Object Storage environment is incomplete.");
 }
 
-const client = createClient(url, key, {
-  auth: { persistSession: false, autoRefreshToken: false },
+const client = new S3Client({
+  region,
+  endpoint,
+  credentials: { accessKeyId, secretAccessKey },
+  forcePathStyle: true,
 });
-const bucket = client.storage.from(bucketName);
 
 const path = `quarantine/storage-check/${crypto.randomUUID()}`;
 const bytes = new Uint8Array([
   0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
 ]);
 
-const signed = await bucket.createSignedUploadUrl(path, { upsert: false });
-if (signed.error || !signed.data) {
-  throw new Error(`createSignedUploadUrl failed: ${signed.error?.message}`);
-}
-console.log("signed upload path created:", signed.data.path);
+const uploadUrl = await getSignedUrl(
+  client,
+  new PutObjectCommand({ Bucket: bucket, Key: path }),
+  { expiresIn: 300 },
+);
+console.log("signed upload url issued:", Boolean(uploadUrl));
 
-const uploaded = await bucket.uploadToSignedUrl(signed.data.path, signed.data.token, bytes, {
-  contentType: "image/png",
-  upsert: false,
+const uploadRes = await fetch(uploadUrl, {
+  method: "PUT",
+  headers: { "content-type": "image/png" },
+  body: bytes,
 });
-if (uploaded.error) {
-  throw new Error(`uploadToSignedUrl failed: ${uploaded.error.message}`);
+if (!uploadRes.ok) {
+  throw new Error(`presigned PUT failed: ${uploadRes.status} ${uploadRes.statusText}`);
 }
-console.log("upload ok:", uploaded.data?.path);
+console.log("upload ok:", path);
 
-const download = await bucket.download(signed.data.path);
-if (download.error || !download.data) {
-  throw new Error(`download failed: ${download.error?.message}`);
+const download = await client.send(new GetObjectCommand({ Bucket: bucket, Key: path }));
+if (!download.Body) {
+  throw new Error("download returned an empty body");
 }
-const read = new Uint8Array(await download.data.arrayBuffer());
+const read = await download.Body.transformToByteArray();
 console.log("download bytes:", read.byteLength, "png signature:", read[0] === 0x89);
 
-const signedUrl = await bucket.createSignedUrl(signed.data.path, 60);
-console.log("signed download url issued:", Boolean(signedUrl.data?.signedUrl));
+const signedUrl = await getSignedUrl(
+  client,
+  new GetObjectCommand({ Bucket: bucket, Key: path }),
+  { expiresIn: 60 },
+);
+console.log("signed download url issued:", Boolean(signedUrl));
 
-const removed = await bucket.remove([signed.data.path]);
-if (removed.error) {
-  throw new Error(`remove failed: ${removed.error.message}`);
-}
+await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: path }));
 console.log("storage check complete");

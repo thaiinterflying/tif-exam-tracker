@@ -1,6 +1,14 @@
 import "server-only";
 
-import { createClient } from "@supabase/supabase-js";
+import {
+  DeleteObjectCommand,
+  DeleteObjectsCommand,
+  GetObjectCommand,
+  ListObjectsV2Command,
+  PutObjectCommand,
+  S3Client,
+} from "@aws-sdk/client-s3";
+import { getSignedUrl } from "@aws-sdk/s3-request-presigner";
 
 import { env } from "@/lib/env";
 
@@ -10,6 +18,7 @@ import {
   isAllowedSlipMime,
   MAX_SLIP_BYTES,
   sanitiseFilename,
+  UPLOAD_URL_TTL_SECONDS,
   type AllowedSlipMime,
 } from "./constants";
 
@@ -22,9 +31,33 @@ export {
   type AllowedSlipMime,
 };
 
-const storage = createClient(env.SUPABASE_URL, env.SUPABASE_SERVICE_ROLE_KEY, {
-  auth: { persistSession: false, autoRefreshToken: false },
-}).storage.from(env.SUPABASE_SLIP_BUCKET);
+let cachedClient: S3Client | null = null;
+
+export function isStorageConfigured(): boolean {
+  return Boolean(env.AWS_ENDPOINT_URL_S3 && env.AWS_ACCESS_KEY_ID && env.AWS_SECRET_ACCESS_KEY);
+}
+
+function getStorageClient(): { client: S3Client; bucket: string } {
+  const endpoint = env.AWS_ENDPOINT_URL_S3;
+  const accessKeyId = env.AWS_ACCESS_KEY_ID;
+  const secretAccessKey = env.AWS_SECRET_ACCESS_KEY;
+
+  if (!endpoint || !accessKeyId || !secretAccessKey) {
+    throw new Error("Object storage is not configured.");
+  }
+
+  if (!cachedClient) {
+    // Neon Object Storage is S3-compatible with SigV4 and requires path-style addressing.
+    cachedClient = new S3Client({
+      region: env.AWS_REGION ?? "us-east-1",
+      endpoint,
+      credentials: { accessKeyId, secretAccessKey },
+      forcePathStyle: true,
+    });
+  }
+
+  return { client: cachedClient, bucket: env.S3_SLIP_BUCKET };
+}
 
 export type SignedUpload = {
   path: string;
@@ -34,25 +67,19 @@ export type SignedUpload = {
 
 /** BR-058: one quarantine path per actor, no overwrite. */
 export async function createQuarantineUpload(actorId: string): Promise<SignedUpload> {
+  const { client, bucket } = getStorageClient();
   const path = `quarantine/${actorId}/${crypto.randomUUID()}`;
-  const { data, error } = await storage.createSignedUploadUrl(path, { upsert: false });
+  const command = new PutObjectCommand({ Bucket: bucket, Key: path });
+  const signedUrl = await getSignedUrl(client, command, { expiresIn: UPLOAD_URL_TTL_SECONDS });
 
-  if (error || !data) {
-    throw new Error("Could not create an upload URL.", { cause: error });
-  }
-
-  return { path: data.path, token: data.token, signedUrl: data.signedUrl };
+  return { path, token: "", signedUrl };
 }
 
 /** BR-024: short-lived, authorized download only. Never stored or logged. */
 export async function createDownloadUrl(storageKey: string): Promise<string> {
-  const { data, error } = await storage.createSignedUrl(storageKey, DOWNLOAD_URL_TTL_SECONDS);
-
-  if (error || !data?.signedUrl) {
-    throw new Error("Could not create a download URL.", { cause: error });
-  }
-
-  return data.signedUrl;
+  const { client, bucket } = getStorageClient();
+  const command = new GetObjectCommand({ Bucket: bucket, Key: storageKey });
+  return getSignedUrl(client, command, { expiresIn: DOWNLOAD_URL_TTL_SECONDS });
 }
 
 export type StoredObject = {
@@ -62,27 +89,31 @@ export type StoredObject = {
 };
 
 export async function downloadObject(storageKey: string): Promise<StoredObject> {
-  const { data, error } = await storage.download(storageKey);
+  const { client, bucket } = getStorageClient();
+  const response = await client.send(new GetObjectCommand({ Bucket: bucket, Key: storageKey }));
 
-  if (error || !data) {
-    throw new Error("The uploaded file could not be read.", { cause: error });
+  if (!response.Body) {
+    throw new Error("The uploaded file could not be read.");
   }
 
-  const bytes = new Uint8Array(await data.arrayBuffer());
-  return { bytes, mimeType: data.type || null, size: bytes.byteLength };
+  const bytes = await response.Body.transformToByteArray();
+  return {
+    bytes,
+    mimeType: response.ContentType ?? null,
+    size: bytes.byteLength,
+  };
 }
 
 export async function deleteObject(storageKey: string): Promise<void> {
-  const { error } = await storage.remove([storageKey]);
-  if (error) {
-    throw new Error("The temporary file could not be removed.", { cause: error });
-  }
+  const { client, bucket } = getStorageClient();
+  await client.send(new DeleteObjectCommand({ Bucket: bucket, Key: storageKey }));
 }
 
 /** Best-effort removal used on rollback paths. Never throws to the caller. */
 export async function deleteObjectQuietly(storageKey: string): Promise<void> {
+  if (!isStorageConfigured()) return;
   try {
-    await storage.remove([storageKey]);
+    await deleteObject(storageKey);
   } catch {
     // The cleanup job removes unreferenced objects later.
   }
@@ -96,14 +127,15 @@ export async function promoteQuarantineObject(
   mimeType: AllowedSlipMime,
   options?: { keepQuarantine: boolean },
 ): Promise<void> {
-  const { error } = await storage.upload(permanentPath, bytes, {
-    contentType: mimeType,
-    upsert: false,
-  });
-
-  if (error) {
-    throw new Error("The result slip could not be stored.", { cause: error });
-  }
+  const { client, bucket } = getStorageClient();
+  await client.send(
+    new PutObjectCommand({
+      Bucket: bucket,
+      Key: permanentPath,
+      Body: bytes,
+      ContentType: mimeType,
+    }),
+  );
 
   if (!options?.keepQuarantine) await deleteObjectQuietly(quarantinePath);
 }
@@ -133,46 +165,56 @@ export function sniffMimeType(bytes: Uint8Array): AllowedSlipMime | null {
 
 /** Reachability probe for the health endpoint (API-022). */
 export async function checkStorageReachable(): Promise<void> {
-  const { error } = await storage.list("", { limit: 1 });
-  if (error) throw new Error("Storage is unreachable.", { cause: error });
+  const { client, bucket } = getStorageClient();
+  await client.send(new ListObjectsV2Command({ Bucket: bucket, MaxKeys: 1 }));
 }
 
 export type QuarantineObject = { path: string; createdAt: Date | null };
 
-async function listPrefix(prefix: string, acc: QuarantineObject[]): Promise<void> {
-  const { data, error } = await storage.list(prefix, { limit: 1000 });
-  if (error || !data) {
-    throw new Error("Could not list the quarantine prefix.", { cause: error });
-  }
-
-  for (const entry of data) {
-    const path = `${prefix}${prefix.endsWith("/") ? "" : "/"}${entry.name}`;
-    if (entry.id === null) {
-      await listPrefix(`${path}/`, acc);
-      continue;
-    }
-    acc.push({
-      path,
-      createdAt: entry.created_at ? new Date(entry.created_at) : null,
-    });
-  }
-}
-
 /** Recursively lists quarantine objects for the cleanup job (API-025). */
 export async function listQuarantineObjects(): Promise<QuarantineObject[]> {
+  const { client, bucket } = getStorageClient();
   const objects: QuarantineObject[] = [];
-  await listPrefix("quarantine", objects);
+  let continuationToken: string | undefined;
+
+  do {
+    const response = await client.send(
+      new ListObjectsV2Command({
+        Bucket: bucket,
+        Prefix: "quarantine/",
+        MaxKeys: 1000,
+        ContinuationToken: continuationToken,
+      }),
+    );
+
+    for (const entry of response.Contents ?? []) {
+      if (!entry.Key) continue;
+      objects.push({
+        path: entry.Key,
+        createdAt: entry.LastModified ?? null,
+      });
+    }
+
+    continuationToken = response.IsTruncated ? response.NextContinuationToken : undefined;
+  } while (continuationToken);
+
   return objects;
 }
 
 export async function removeObjects(keys: readonly string[]): Promise<void> {
   if (keys.length === 0) return;
+  const { client, bucket } = getStorageClient();
 
   for (let index = 0; index < keys.length; index += 100) {
     const batch = keys.slice(index, index + 100);
-    const { error } = await storage.remove(batch);
-    if (error) {
-      throw new Error("Could not remove quarantine objects.", { cause: error });
-    }
+    await client.send(
+      new DeleteObjectsCommand({
+        Bucket: bucket,
+        Delete: {
+          Objects: batch.map((Key) => ({ Key })),
+          Quiet: true,
+        },
+      }),
+    );
   }
 }

@@ -7,7 +7,7 @@ import { db } from "@/lib/db";
 import { env } from "@/lib/env";
 import { logger } from "@/lib/logger";
 import { resultSlips, rateLimitEvents } from "@/db/schema";
-import { listQuarantineObjects, removeObjects } from "@/modules/slips/storage";
+import { isStorageConfigured, listQuarantineObjects, removeObjects } from "@/modules/slips/storage";
 
 export const runtime = "nodejs";
 export const dynamic = "force-dynamic";
@@ -40,24 +40,26 @@ export async function GET(request: Request) {
       .where(lt(rateLimitEvents.occurredAt, cutoff))
       .returning({ id: rateLimitEvents.id });
 
-    const objects = await listQuarantineObjects();
-    const candidates = objects
-      .filter((object) => object.createdAt === null || object.createdAt < cutoff)
-      .map((object) => object.path);
-
     let quarantineDeleted = 0;
 
-    if (candidates.length > 0) {
-      const referenced = await db
-        .select({ key: resultSlips.storageKey })
-        .from(resultSlips)
-        .where(inArray(resultSlips.storageKey, candidates));
+    if (isStorageConfigured()) {
+      const objects = await listQuarantineObjects();
+      const candidates = objects
+        .filter((object) => object.createdAt === null || object.createdAt < cutoff)
+        .map((object) => object.path);
 
-      const referencedKeys = new Set(referenced.map((row) => row.key));
-      const removable = candidates.filter((path) => !referencedKeys.has(path));
+      if (candidates.length > 0) {
+        const referenced = await db
+          .select({ key: resultSlips.storageKey })
+          .from(resultSlips)
+          .where(inArray(resultSlips.storageKey, candidates));
 
-      await removeObjects(removable);
-      quarantineDeleted = removable.length;
+        const referencedKeys = new Set(referenced.map((row) => row.key));
+        const removable = candidates.filter((path) => !referencedKeys.has(path));
+
+        await removeObjects(removable);
+        quarantineDeleted = removable.length;
+      }
     }
 
     const durationMs = Date.now() - startedAt;

@@ -10,8 +10,10 @@ const validEnvironment = {
   AUTH_URL: "http://localhost:3000",
   AUTH_TRUST_HOST: "true",
   APP_BASE_URL: "http://localhost:3000",
-  SUPABASE_URL: "https://example.supabase.co",
-  SUPABASE_SERVICE_ROLE_KEY: "service-role-key",
+  AWS_ENDPOINT_URL_S3: "https://s3.neon.example.com",
+  AWS_REGION: "aws-ap-southeast-1",
+  AWS_ACCESS_KEY_ID: "neon-access-key",
+  AWS_SECRET_ACCESS_KEY: "neon-secret-key",
   CRON_SECRET: "cron-secret-1234567890",
   LOG_LEVEL: "info",
   STUDENT_PORTAL_ENABLED: "false",
@@ -23,9 +25,29 @@ describe("parseEnv", () => {
 
     expect(env.STUDENT_PORTAL_ENABLED).toBe(false);
     expect(env.STUDENT_SUBMISSION_ENABLED).toBe(false);
-    expect(env.SUPABASE_SLIP_BUCKET).toBe("result-slips");
+    expect(env.S3_SLIP_BUCKET).toBe("result-slips");
     expect(env.LOG_LEVEL).toBe("info");
     expect(env.HEALTH_TOKEN).toBeUndefined();
+  });
+
+  it("allows object storage variables to be omitted at build time", () => {
+    const {
+      AWS_ENDPOINT_URL_S3,
+      AWS_REGION,
+      AWS_ACCESS_KEY_ID,
+      AWS_SECRET_ACCESS_KEY,
+      ...withoutStorage
+    } = validEnvironment;
+    void AWS_ENDPOINT_URL_S3;
+    void AWS_REGION;
+    void AWS_ACCESS_KEY_ID;
+    void AWS_SECRET_ACCESS_KEY;
+
+    const env = parseEnv(withoutStorage);
+    expect(env.AWS_ENDPOINT_URL_S3).toBeUndefined();
+    expect(env.AWS_ACCESS_KEY_ID).toBeUndefined();
+    expect(env.AWS_SECRET_ACCESS_KEY).toBeUndefined();
+    expect(env.S3_SLIP_BUCKET).toBe("result-slips");
   });
 
   it("reports a missing required variable by name only", () => {
@@ -39,6 +61,9 @@ describe("parseEnv", () => {
     expect(() => parseEnv({ ...validEnvironment, APP_BASE_URL: "not-a-url" })).toThrowError(
       /APP_BASE_URL/,
     );
+    expect(() =>
+      parseEnv({ ...validEnvironment, AWS_ENDPOINT_URL_S3: "not-a-url" }),
+    ).toThrowError(/AWS_ENDPOINT_URL_S3/);
   });
 
   it("parses boolean flags", () => {
